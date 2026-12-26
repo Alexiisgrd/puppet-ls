@@ -1,7 +1,7 @@
 use crate::builtins;
-use crate::complete::{complete, Item, Request};
+use crate::complete::{Item, Request, complete};
 use crate::index::Index;
-use crate::lint::{lint, Options};
+use crate::lint::{Options, lint};
 use crate::parser::parse;
 use std::collections::HashSet;
 use std::path::Path;
@@ -16,7 +16,7 @@ fn project() -> Index {
     i
 }
 
-/// Complète à la position du « | ».
+/// Completes at the position of the "|".
 fn at(code: &str) -> Vec<Item> {
     let cursor = code.find('|').expect("curseur");
     let src = format!("{}{}", &code[..cursor], &code[cursor + 1..]);
@@ -31,11 +31,11 @@ fn words(code: &str) -> Vec<String> {
 
 fn has(code: &str, w: &str) {
     let got = words(code);
-    assert!(got.iter().any(|x| x == w), "{code:?} : « {w} » absent de {got:?}");
+    assert!(got.iter().any(|x| x == w), "{code:?}: \"{w}\" missing from {got:?}");
 }
 
 #[test]
-fn mots_cles_et_classes() {
+fn keywords_and_classes() {
     has("cl|", "class");
     let items = at("class a {\n  expl|\n}\n");
     let e = items.iter().find(|i| i.full == "boum::explosion").expect("explosion");
@@ -44,7 +44,7 @@ fn mots_cles_et_classes() {
 }
 
 #[test]
-fn noms_de_classes_selon_le_contexte() {
+fn class_names_by_context() {
     for code in [
         "include expl|",
         "class a {\n  include stdlib, expl|\n}",
@@ -62,7 +62,7 @@ fn noms_de_classes_selon_le_contexte() {
 }
 
 #[test]
-fn attributs_et_valeurs() {
+fn attributes_and_values() {
     has("class { 'boum::explosion':\n  fo|", "force => ");
     let w = words("class { 'boum::explosion':\n  force => 1,\n  |\n}");
     assert!(w.contains(&"bruit => ".to_string()) && !w.contains(&"force => ".to_string()), "{w:?}");
@@ -73,7 +73,7 @@ fn attributs_et_valeurs() {
 }
 
 #[test]
-fn variables_et_faits() {
+fn variables_and_facts() {
     has("class a ($nom) {\n  $autre = 1\n  notice($no|)\n}", "$nom");
     has("class a ($nom) {\n  notice(\"${no|\n}", "nom");
     has("$x = $facts['netw|", "networking");
@@ -82,7 +82,7 @@ fn variables_et_faits() {
 }
 
 #[test]
-fn rien_dans_les_commentaires_ni_les_chaines() {
+fn nothing_in_comments_or_strings() {
     assert!(words("# cl|").is_empty());
     assert!(words("notice('cl|").is_empty());
 }
@@ -96,7 +96,7 @@ fn checks(src: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn constructions_valides() {
+fn valid_constructs() {
     let src = r#"class a (Optional[String[1]] $x = undef) {
   File { mode => '0644' }
   file { '/a': ensure => file, require => Class['boum::charge'], }
@@ -122,7 +122,7 @@ fn constructions_valides() {
 }
 
 #[test]
-fn detecte_les_problemes() {
+fn finds_the_problems() {
     for (src, check) in [
         ("class a {\n  file { '/a':\n", "syntax"),
         ("boum::charge { 'x': }\n", "missing-required-parameter"),
@@ -146,12 +146,12 @@ fn detecte_les_problemes() {
 }
 
 #[test]
-fn saisie_partielle_sans_panique() {
-    // Même pile que le programme (8 Mo) : un fil de test n'en a que 2.
-    std::thread::Builder::new().stack_size(8 << 20).spawn(saisie_partielle).unwrap().join().unwrap();
+fn partial_input_without_panic() {
+    // The same stack as the program (8 MB): a test thread only has 2.
+    std::thread::Builder::new().stack_size(8 << 20).spawn(partial_input).unwrap().join().unwrap();
 }
 
-fn saisie_partielle() {
+fn partial_input() {
     let src = "# é\nclass a (String $x = 'é') {\n  file { \"/é/${x}\":\n    ensure => present,\n  }\n  $h = { 'k' => [1, 2] }\n  $s = @(E)\n  é\n  | E\n}\n";
     for i in (0..=src.len()).filter(|i| src.is_char_boundary(*i)) {
         checks(&src[..i]);
@@ -163,7 +163,7 @@ fn saisie_partielle() {
     checks(&"!".repeat(100_000));
 }
 
-/// Projet écrit dans un dossier temporaire, avec son index.
+/// Project written in a temporary directory, with its index.
 fn disk(name: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, Index) {
     let root = std::env::temp_dir().join(format!("puppet-ls-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -188,7 +188,7 @@ fn codes(root: &Path, index: &Index, file: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn gabarits_fichiers_et_donnees() {
+fn templates_files_and_data() {
     let (root, index) = disk(
         "epp",
         &[
@@ -213,7 +213,7 @@ fn gabarits_fichiers_et_donnees() {
 }
 
 #[test]
-fn regles_avec_d_autres_noms() {
+fn rules_with_other_names() {
     let (root, index) = disk(
         "regles",
         &[
@@ -228,13 +228,13 @@ fn regles_avec_d_autres_noms() {
     for want in ["variable_is_lowercase", "variables_not_enclosed", "file_mode", "unquoted_string_in_case", "unknown-resource-type", "variable_scope"] {
         assert!(got.contains(&want), "{want} absent de {got:?}");
     }
-    assert!(!got.contains(&"unknown-class"), "protégé par defined() : {got:?}");
+    assert!(!got.contains(&"unknown-class"), "guarded by defined(): {got:?}");
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn renommage_respectant_les_portees() {
-    use crate::nav::{occurrences, Key};
+fn renaming_follows_scopes() {
+    use crate::nav::{Key, occurrences};
     let base = "# @summary b\n# @param size taille\nclass farm (\n  Integer $size = 1,\n) {\n  $x = [1].map |$size| { $size }\n  notice(\"${size}\")\n}\n";
     let child = "class farm::barn inherits farm {\n  notice($size, $farm::size)\n}\n";
     let user = "class { 'farm': size => 2 }\nnotice($farm::barn::size, 'pas $size')\n";
@@ -245,15 +245,15 @@ fn renommage_respectant_les_portees() {
         let found = occurrences(&root.join(file), src, &index, &b);
         found.iter().filter(|o| o.key == key).inspect(|o| assert_eq!(&src[o.s..o.e], "size")).count()
     };
-    // @param, déclaration et "${size}" ; ni la lambda ni son usage.
+    // @param, declaration and "${size}"; neither the lambda nor its use.
     assert_eq!(count("manifests/init.pp", base), 3);
     assert_eq!(count("manifests/barn.pp", child), 2);
-    // L'attribut de class{} et la variable héritée lue par le nom de l'enfant.
+    // The attribute of class{} and the inherited variable read by the name of the child.
     assert_eq!(count("manifests/user.pp", user), 2);
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Projet écrit sur disque, interrogé comme le ferait un éditeur.
+/// Project written on disk, asked as an editor would.
 struct Disk {
     root: std::path::PathBuf,
 }
@@ -270,7 +270,7 @@ impl Disk {
         Disk { root: root.canonicalize().unwrap() }
     }
 
-    /// Requête à la position (« ¦ ») placé dans `code`, contenu donné au fichier `file`.
+    /// Request at the position ("¦") put in `code`, the content given to the file `file`.
     fn ask(&self, method: &str, file: &str, code: &str) -> serde_json::Value {
         let cursor = code.find('¦').expect("curseur");
         let text = format!("{}{}", &code[..cursor], &code[cursor + '¦'.len_utf8()..]);
@@ -300,17 +300,20 @@ impl Drop for Disk {
 const INIT: &str = "class web (\n  Integer $port = 80,\n  Enum['on','off'] $mode = 'on',\n  Boolean $tls = false,\n) {\n  $docroot = '/srv'\n  file { '/x': content => template('web/site.erb') }\n  file { '/y': content => epp('web/n.epp', { 'port' => $port }) }\n}\n";
 
 fn site(name: &str) -> Disk {
-    Disk::new(name, &[
-        ("metadata.json", "{\"name\": \"me-web\", \"version\": \"1.0.0\"}"),
-        ("manifests/init.pp", INIT),
-        ("templates/site.erb", "listen <%= @port %>\n"),
-        ("templates/n.epp", "<%- | Integer $port | -%>\nlisten <%= $port %>\n"),
-        ("data/common.yaml", "---\nweb::port: 8080\n"),
-    ])
+    Disk::new(
+        name,
+        &[
+            ("metadata.json", "{\"name\": \"me-web\", \"version\": \"1.0.0\"}"),
+            ("manifests/init.pp", INIT),
+            ("templates/site.erb", "listen <%= @port %>\n"),
+            ("templates/n.epp", "<%- | Integer $port | -%>\nlisten <%= $port %>\n"),
+            ("data/common.yaml", "---\nweb::port: 8080\n"),
+        ],
+    )
 }
 
 #[test]
-fn erb_complete_les_variables_de_la_classe() {
+fn erb_completes_the_variables_of_the_class() {
     let d = site("erb");
     let words = d.labels("templates/site.erb", "a <%= @d¦ %>\n");
     assert!(words.iter().any(|w| w.ends_with("docroot")), "{words:?}");
@@ -321,7 +324,7 @@ fn erb_complete_les_variables_de_la_classe() {
 }
 
 #[test]
-fn erb_va_a_la_definition_et_survole() {
+fn erb_goes_to_definition_and_hovers() {
     let d = site("erbdef");
     let found = d.ask("textDocument/definition", "templates/site.erb", "a <%= @doc¦root %>\n");
     assert!(found["uri"].as_str().unwrap().ends_with("manifests/init.pp"), "{found}");
@@ -331,14 +334,14 @@ fn erb_va_a_la_definition_et_survole() {
 }
 
 #[test]
-fn epp_complete_les_parametres_du_gabarit() {
+fn epp_completes_the_template_parameters() {
     let d = site("epp");
     let words = d.labels("templates/n.epp", "<%- | Integer $port, String $proto = 'tcp' | -%>\nx <%= $p¦ %>\n");
     assert!(words.iter().any(|w| w.ends_with("port")) && words.iter().any(|w| w.ends_with("proto")), "{words:?}");
 }
 
 #[test]
-fn hiera_complete_les_cles_et_les_valeurs() {
+fn hiera_completes_keys_and_values() {
     let d = site("hiera");
     let words = d.labels("data/common.yaml", "---\nweb::¦\n");
     assert!(words.iter().any(|w| w.contains("mode")), "{words:?}");
@@ -349,7 +352,7 @@ fn hiera_complete_les_cles_et_les_valeurs() {
 }
 
 #[test]
-fn hiera_survole_et_va_au_parametre() {
+fn hiera_hovers_and_goes_to_the_parameter() {
     let d = site("hierahover");
     let hover = d.ask("textDocument/hover", "data/common.yaml", "---\nweb::po¦rt: 8080\n");
     assert!(hover.to_string().contains("Integer"), "{hover}");
@@ -358,7 +361,7 @@ fn hiera_survole_et_va_au_parametre() {
 }
 
 #[test]
-fn renommer_un_parametre_suit_les_gabarits_et_les_donnees() {
+fn renaming_a_parameter_follows_templates_and_data() {
     let d = site("rename");
     let mut project = crate::project::Project::new(std::slice::from_ref(&d.root), "9");
     let done = project.rename("web::port", "listen_port", true).unwrap();
@@ -371,14 +374,16 @@ fn renommer_un_parametre_suit_les_gabarits_et_les_donnees() {
 }
 
 #[test]
-fn signature_epp_libre_et_case_sur_plusieurs_balises() {
-    let e = crate::epp::parse_epp("<%- | $a = 1, String $b | -%>\n<%- case $a { -%>\n<%- 1: { -%>\nx\n<%- } -%>\n<%- default: { -%>\ny\n<%- } -%>\n<%- } -%>\n<%= $b %>;\n");
+fn free_epp_signature_and_case_over_several_tags() {
+    let e = crate::epp::parse_epp(
+        "<%- | $a = 1, String $b | -%>\n<%- case $a { -%>\n<%- 1: { -%>\nx\n<%- } -%>\n<%- default: { -%>\ny\n<%- } -%>\n<%- } -%>\n<%= $b %>;\n",
+    );
     assert!(e.parsed.error.is_none(), "{:?}", e.parsed.error);
     assert!(parse("$f = |$a = 1, $b| { $a }").error.is_some());
 }
 
 #[test]
-fn hiera_met_les_guillemets_que_yaml_exige() {
+fn hiera_adds_the_quotes_yaml_needs() {
     let d = site("quotes");
     let words = d.labels("data/common.yaml", "---\nweb::mode: ¦\n");
     assert_eq!(words, ["'on'", "'off'"]);
@@ -387,7 +392,7 @@ fn hiera_met_les_guillemets_que_yaml_exige() {
 }
 
 #[test]
-fn hiera_nul_garde_la_valeur_par_defaut() {
+fn hiera_null_keeps_the_default_value() {
     let d = site("null");
     let data = d.root.join("data/common.yaml");
     std::fs::write(&data, "---\nweb::port:\nweb::mode: on\n").unwrap();
@@ -397,7 +402,7 @@ fn hiera_nul_garde_la_valeur_par_defaut() {
 }
 
 #[test]
-fn des_heredocs_en_serie_restent_rapides_et_bien_apparies() {
+fn heredocs_in_a_row_stay_fast_and_well_paired() {
     let debut = std::time::Instant::now();
     let _ = parse(&"x@(E)".repeat(8000));
     assert!(debut.elapsed() < std::time::Duration::from_secs(5), "{:?}", debut.elapsed());
@@ -406,7 +411,7 @@ fn des_heredocs_en_serie_restent_rapides_et_bien_apparies() {
 }
 
 #[test]
-fn formatage_et_actions_de_code_corrigent_le_style() {
+fn formatting_and_code_actions_fix_the_style() {
     let d = site("fix");
     let code = "¦$a = \"x\"\n";
     let edits = d.ask("textDocument/formatting", "manifests/a.pp", code);
@@ -414,10 +419,14 @@ fn formatage_et_actions_de_code_corrigent_le_style() {
 }
 
 #[test]
-fn describe_donne_la_documentation_de_chaque_parametre() {
-    let d = Disk::new("doc", &[
-        ("manifests/init.pp", "# @summary Un site.\n#\n# @param port\n#   Le port\n#   d'écoute.\n# @example\n#   include web\nclass web (Integer $port = 80) {}\n"),
-    ]);
+fn describe_gives_the_documentation_of_each_parameter() {
+    let d = Disk::new(
+        "doc",
+        &[(
+            "manifests/init.pp",
+            "# @summary Un site.\n#\n# @param port\n#   Le port\n#   d'écoute.\n# @example\n#   include web\nclass web (Integer $port = 80) {}\n",
+        )],
+    );
     let mut p = crate::project::Project::new(std::slice::from_ref(&d.root), "9");
     let all = p.describe("web").unwrap();
     assert_eq!(all["doc"], "Un site.");
@@ -426,7 +435,7 @@ fn describe_donne_la_documentation_de_chaque_parametre() {
 }
 
 #[test]
-fn signature_des_fonctions_natives() {
+fn signature_of_builtin_functions() {
     let d = site("sig");
     let help = d.ask("textDocument/signatureHelp", "manifests/a.pp", "$x = sprintf('a', ¦");
     assert_eq!(help["activeParameter"], 1, "{help}");
@@ -434,14 +443,14 @@ fn signature_des_fonctions_natives() {
 }
 
 #[test]
-fn un_parametre_de_gabarit_n_est_propose_qu_une_fois() {
+fn a_template_parameter_is_offered_once() {
     let d = site("eppdup");
     let words = d.labels("templates/n.epp", "<%- | Integer $port | -%>\nlisten <%= $po¦ %>\n");
     assert_eq!(words.iter().filter(|w| *w == "$port").count(), 1, "{words:?}");
 }
 
 #[test]
-fn repli_alignement_et_requetes_openvox() {
+fn folding_alignment_and_openvox_requests() {
     let d = site("parite");
     let code = "class a {\n  file { '/a':\n    ensure => present,\n    mode =>¦ '0644',\n  }\n}\n";
     let folds = d.ask("textDocument/foldingRange", "manifests/a.pp", code);
@@ -452,6 +461,8 @@ fn repli_alignement_et_requetes_openvox() {
     let path = d.root.join("manifests/a.pp");
     session.open(&path, &code.replace('¦', ""));
     let uri = crate::server::path_to_uri(&path);
-    let edits = session.request("textDocument/onTypeFormatting", &serde_json::json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 11}, "ch": ">"})).unwrap();
+    let edits = session
+        .request("textDocument/onTypeFormatting", &serde_json::json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 11}, "ch": ">"}))
+        .unwrap();
     assert!(!edits.as_array().unwrap().is_empty(), "{edits}");
 }

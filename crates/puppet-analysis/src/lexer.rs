@@ -1,4 +1,4 @@
-//! Analyseur lexical Puppet, tolérant aux fichiers en cours de frappe.
+//! Puppet lexer, tolerant of files being typed.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -20,11 +20,11 @@ pub struct Token {
     pub kind: Kind,
     pub start: usize,
     pub end: usize,
-    /// Un blanc précède le jeton (`a [1]` n'est pas un accès).
+    /// A blank comes before the token (`a [1]` is not an access).
     pub space: bool,
-    /// Premier jeton de sa ligne.
+    /// First token of its line.
     pub bol: bool,
-    /// Chaîne, commentaire ou expression régulière non refermé(e).
+    /// Unclosed string, comment or regular expression.
     pub unterminated: bool,
 }
 
@@ -38,16 +38,15 @@ impl Token {
 }
 
 const OPS: &[&str] = &[
-    "<<|", "|>>", "<|", "|>", "->", "~>", "<-", "<~", "=>", "+>", "==", "!=", "=~", "!~", "<=",
-    ">=", "<<", ">>", "+=", "-=", "@@", "=", "<", ">", "!", "+", "-", "*", "/", "%", "?", ":",
-    ",", ";", ".", "|", "{", "}", "[", "]", "(", ")", "@",
+    "<<|", "|>>", "<|", "|>", "->", "~>", "<-", "<~", "=>", "+>", "==", "!=", "=~", "!~", "<=", ">=", "<<", ">>", "+=", "-=", "@@", "=", "<", ">", "!", "+",
+    "-", "*", "/", "%", "?", ":", ",", ";", ".", "|", "{", "}", "[", "]", "(", ")", "@",
 ];
 
 fn word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Fin d'un nom qualifié commençant à `i`.
+/// End of a qualified name starting at `i`.
 fn qualified(b: &[u8], mut i: usize, hyphen: bool) -> usize {
     loop {
         while i < b.len() && (word(b[i]) || (hyphen && b[i] == b'-' && i + 1 < b.len() && word(b[i + 1]))) {
@@ -61,7 +60,7 @@ fn qualified(b: &[u8], mut i: usize, hyphen: bool) -> usize {
     }
 }
 
-/// Position après le guillemet fermant, en sautant les `${ ... }` imbriqués.
+/// Position after the closing quote, skipping nested `${ ... }`.
 fn quoted(b: &[u8], mut i: usize, q: u8) -> (usize, bool) {
     let mut depth = 0usize;
     while i < b.len() {
@@ -104,9 +103,9 @@ pub fn lex(src: &str) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
     let mut i = 0;
     let (mut space, mut bol) = (false, true);
-    // Heredocs ouverts sur la ligne courante : (indice du jeton, mot de fin).
+    // Heredocs opened on the current line: (index of the token, end word).
     let mut pending: Vec<(usize, String)> = Vec::new();
-    // Dernier jeton significatif, pour distinguer `/regex/` d'une division.
+    // Last significant token, to tell `/regex/` from a division.
     let mut last: Option<(Kind, usize, usize)> = None;
 
     while i < b.len() {

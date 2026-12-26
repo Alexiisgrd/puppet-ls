@@ -3,7 +3,7 @@
 
 use crate::lint::{self, Severity};
 use crate::{builtins, fix, index, style};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ impl Default for LintConfig {
     }
 }
 
-/// Racine du projet qui contient `file`.
+/// Root of the project that holds `file`.
 pub fn project_root(file: &Path) -> Option<PathBuf> {
     let dirs = || file.ancestors().skip(1);
     dirs()
@@ -28,7 +28,7 @@ pub fn project_root(file: &Path) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Fichiers analysés quand on désigne un dossier.
+/// Files checked when a directory is given.
 fn lintable(p: &Path) -> bool {
     let inside = |name: &str| p.components().any(|c| c.as_os_str() == name);
     match p.extension().and_then(|e| e.to_str()) {
@@ -59,13 +59,13 @@ pub fn collect(p: PathBuf, out: &mut Vec<PathBuf>, depth: usize) {
 pub fn read(path: &Path) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{} : {e}", path.display()))?;
     if !meta.is_file() || meta.len() > 5_000_000 {
-        return Err(format!("{} : fichier trop gros ou spécial", path.display()));
+        return Err(trf!("{}: file too big or special", "{} : fichier trop gros ou spécial", path.display()));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Ligne et colonne (caractères, à partir de 1) d'un octet.
+/// Line and column (characters, from 1) of a byte.
 pub fn line_col(src: &str, at: usize) -> (usize, usize) {
     let mut at = at.min(src.len());
     while !src.is_char_boundary(at) {
@@ -80,7 +80,7 @@ fn build_index(inputs: &[PathBuf], cfg: &LintConfig) -> index::Index {
     for r in &cfg.roots {
         index.add_root(r.canonicalize().unwrap_or_else(|_| r.clone()));
     }
-    // Le projet de chaque entrée est indexé, quel que soit le dossier courant.
+    // The project of each input is indexed, whatever the current directory.
     for i in inputs {
         if let Ok(full) = i.canonicalize() {
             let probe = if full.is_dir() { full.join("_") } else { full };
@@ -93,7 +93,7 @@ fn build_index(inputs: &[PathBuf], cfg: &LintConfig) -> index::Index {
     index
 }
 
-/// Signalements d'un ensemble de fichiers ; `stdin` remplace le contenu d'un seul fichier.
+/// Findings of a set of files; `stdin` replaces the content of a single file.
 pub fn lint_paths(inputs: &[PathBuf], stdin: Option<&str>, cfg: &LintConfig) -> Result<(Vec<Value>, usize), String> {
     let builtins = builtins::load(&cfg.version);
     let index = build_index(inputs, cfg);
@@ -117,10 +117,10 @@ pub fn lint_paths(inputs: &[PathBuf], stdin: Option<&str>, cfg: &LintConfig) -> 
             off.extend(lint::rc_disabled(dir));
         }
         let opts = lint::Options { builtins: &builtins, index: &index, path: Some(&full), disabled: &off };
-        // Un défaut de l'analyseur sur un fichier ne doit pas faire perdre les autres.
+        // A bug of the analyser on one file must not lose the others.
         let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lint::lint(&src, &opts)));
         let Ok(found) = found else {
-            report.push(json!({"file": f, "line": 1, "column": 1, "end_line": 1, "end_column": 1, "code": "internal-error", "severity": "warning", "message": "analyse interrompue : merci de signaler ce fichier", "fixable": false}));
+            report.push(json!({"file": f, "line": 1, "column": 1, "end_line": 1, "end_column": 1, "code": "internal-error", "severity": "warning", "message": tr!("analysis interrupted: please report this file", "analyse interrompue : merci de signaler ce fichier"), "fixable": false}));
             continue;
         };
         let fixable_file = f.extension().is_none_or(|x| x == "pp");
@@ -143,7 +143,7 @@ pub fn lint_paths(inputs: &[PathBuf], stdin: Option<&str>, cfg: &LintConfig) -> 
     Ok((report, files.len()))
 }
 
-/// Différences ligne à ligne, au format unifié sans contexte.
+/// Line by line differences, in unified format without context.
 pub fn diff(name: &str, old: &str, new: &str) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
     let mut out = format!("--- {name}\n+++ {name}\n");
@@ -153,7 +153,7 @@ pub fn diff(name: &str, old: &str, new: &str) -> String {
             (i, j) = (i + 1, j + 1);
             continue;
         }
-        // Prochaine ligne commune la plus proche.
+        // Closest next common line.
         let mut next = (a.len(), b.len());
         'search: for d in 1..(a.len() - i + b.len() - j + 1) {
             for x in 0..=d {
@@ -180,7 +180,7 @@ pub fn diff(name: &str, old: &str, new: &str) -> String {
     out
 }
 
-/// Remplace un fichier sans jamais le laisser à moitié écrit.
+/// Replaces a file without ever leaving it half written.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let real = path.canonicalize().map_err(|e| e.to_string())?;
     let tmp = real.with_extension(format!("puppet-ls-{}", std::process::id()));
@@ -193,14 +193,14 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     done.map_err(|e| format!("{} : {e}", path.display()))
 }
 
-/// Corrige un fichier. Renvoie (ancien texte, nouveau texte, nombre de corrections).
+/// Fixes a file. Returns (old text, new text, number of fixes).
 pub fn fix_path(path: &Path, stdin: Option<&str>, cfg: &LintConfig, index: &index::Index, write: bool) -> Result<(String, String, usize), String> {
     let builtins = builtins::load(&cfg.version);
     let src = match stdin {
         Some(s) => s.to_string(),
         None => read(path)?,
     };
-    // Un fichier qui n'est pas en UTF-8 serait abîmé par la réécriture.
+    // A file that is not UTF-8 would be damaged by the rewrite.
     if stdin.is_none() && std::fs::read(path).is_ok_and(|b| std::str::from_utf8(&b).is_err()) {
         return Ok((src.clone(), src, 0));
     }
@@ -220,4 +220,3 @@ pub fn fix_path(path: &Path, stdin: Option<&str>, cfg: &LintConfig, index: &inde
 pub fn index_for(inputs: &[PathBuf], cfg: &LintConfig) -> index::Index {
     build_index(inputs, cfg)
 }
-

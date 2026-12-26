@@ -1,6 +1,6 @@
-//! Index des symboles du projet : classes, types définis, fonctions, alias et types Ruby.
+//! Index of the symbols of the project: classes, defined types, functions, aliases and Ruby types.
 
-use crate::parser::{parse, DefKind, Param};
+use crate::parser::{DefKind, Param, parse};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -13,23 +13,23 @@ pub struct Symbol {
     pub doc: String,
     pub path: PathBuf,
     pub offset: usize,
-    /// Type de ressource écrit en Ruby (lib/puppet/type).
+    /// Resource type written in Ruby (lib/puppet/type).
     pub native: bool,
-    /// Signatures d'une fonction : (type, genre) avec 0 requis, 1 optionnel, 2 répété.
+    /// Signatures of a function: (type, kind) with 0 required, 1 optional, 2 repeated.
     pub sigs: Vec<Vec<(String, u8)>>,
-    /// Définition d'un alias de type.
+    /// Definition of a type alias.
     pub alias: Option<String>,
-    /// Liste de paramètres peut-être incomplète (Ruby généré).
+    /// List of parameters maybe incomplete (generated Ruby).
     pub open: bool,
-    /// Classe parente.
+    /// Parent class.
     pub inherits: Option<String>,
 }
 
-/// Appel de template() ou epp() : le gabarit reçoit les variables de l'appelant.
+/// Call of template() or epp(): the template gets the variables of the caller.
 #[derive(Debug, Clone)]
 pub struct Call {
     pub spec: String,
-    /// Classe ou define appelant ; vide au niveau principal.
+    /// Calling class or define; empty at top level.
     pub owner: String,
     pub vars: HashSet<String>,
 }
@@ -39,13 +39,13 @@ pub struct Index {
     calls: HashMap<PathBuf, Vec<Call>>,
     pub roots: Vec<PathBuf>,
     files: HashMap<PathBuf, (Option<SystemTime>, Vec<Symbol>)>,
-    /// Clés des données Hiera : `classe::param` → (fichier, position).
+    /// Keys of the Hiera data: `class::param` -> (file, position).
     pub hiera: HashMap<String, (PathBuf, usize)>,
-    /// Modules présents : nom → dossier.
+    /// Modules present: name -> directory.
     pub modules: HashMap<String, PathBuf>,
-    /// Un Puppetfile, metadata.json ou environment.conf décrit les modules.
+    /// A Puppetfile, metadata.json or environment.conf describes the modules.
     pub described: bool,
-    /// Dépendances déclarées (Puppetfile, metadata.json) mais absentes.
+    /// Dependencies declared (Puppetfile, metadata.json) but missing.
     pub missing: Vec<String>,
 }
 
@@ -68,7 +68,7 @@ fn walk(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<Pat
     if depth > 10 || out.len() >= MAX_FILES {
         return;
     }
-    // Les liens symboliques sont fréquents dans les modulepaths ; on évite les boucles.
+    // Symbolic links are common in modulepaths; loops are avoided.
     let Ok(real) = dir.canonicalize() else { return };
     if !seen.insert(real) {
         return;
@@ -79,7 +79,7 @@ fn walk(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<Pat
     for p in entries {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if p.is_dir() {
-            // « modules/vendor » ou « site/pkg » peuvent être de vrais modules.
+            // "modules/vendor" or "site/pkg" may be real modules.
             let is_module = p.join("manifests").is_dir();
             if !name.starts_with('.') && (!SKIP.contains(&name) || is_module) {
                 walk(&p, depth + 1, seen, out);
@@ -93,7 +93,7 @@ fn walk(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<Pat
 impl Index {
     pub fn add_root(&mut self, root: PathBuf) {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        // Ne jamais parcourir tout le disque ou tout le dossier personnel.
+        // Never walk the whole disk or the whole home directory.
         if root.parent().is_none() || Some(&root) == home.as_ref() || !root.is_dir() {
             return;
         }
@@ -102,7 +102,7 @@ impl Index {
         }
     }
 
-    /// Relit les fichiers nouveaux ou modifiés et oublie les fichiers supprimés.
+    /// Reads the new or changed files again and forgets the deleted ones.
     pub fn refresh(&mut self) {
         let mut paths = Vec::new();
         let mut seen = HashSet::new();
@@ -178,7 +178,7 @@ impl Index {
             }
             let is_module = ["manifests", "templates", "files", "lib", "types", "functions"].iter().any(|s| dir.join(s).is_dir());
             if is_module {
-                // Le nom déclaré par metadata.json prime sur celui du dossier.
+                // The name declared by metadata.json wins over the name of the directory.
                 let declared_name = read_small(&dir.join("metadata.json"))
                     .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
                     .and_then(|v| v["name"].as_str().map(String::from));
@@ -193,7 +193,11 @@ impl Index {
                 let Ok(rd) = std::fs::read_dir(&dir) else { continue };
                 for e in rd.flatten() {
                     let n = e.file_name().to_string_lossy().into_owned();
-                    if e.path().is_dir() && !n.starts_with('.') && !SKIP.contains(&n.as_str()) && !matches!(n.as_str(), "manifests" | "templates" | "files" | "lib" | "data") {
+                    if e.path().is_dir()
+                        && !n.starts_with('.')
+                        && !SKIP.contains(&n.as_str())
+                        && !matches!(n.as_str(), "manifests" | "templates" | "files" | "lib" | "data")
+                    {
                         dirs.push((e.path(), depth + 1));
                     }
                 }
@@ -204,12 +208,12 @@ impl Index {
         self.modules = modules;
     }
 
-    /// Une autre définition du même nom existe-t-elle dans un autre fichier ?
+    /// Is there another definition of the same name in another file?
     pub fn duplicate(&self, name: &str, kinds: &[DefKind], here: Option<&Path>) -> bool {
         let Some(here) = here else { return false };
         let same = |p: &Path| p == here || std::fs::canonicalize(p).ok() == std::fs::canonicalize(here).ok();
         let found: Vec<&Symbol> = self.files.values().flat_map(|f| &f.1).filter(|s| kinds.contains(&s.kind) && s.name == name).collect();
-        // Seule la définition placée là où Puppet la cherche fait foi : les autres la doublent.
+        // Only the definition where Puppet looks for it counts: the others duplicate it.
         let canonical = |p: &Path| {
             let mut parts = name.split("::");
             let module = parts.next().unwrap_or("");
@@ -224,16 +228,16 @@ impl Index {
         !canonical(here) && found.iter().any(|s| !same(&s.path) && canonical(&s.path))
     }
 
-    /// `module/chemin` → fichier sous `module/<sub>/` ; None si le module est inconnu.
+    /// `module/path` -> file under `module/<sub>/`; None when the module is unknown.
     pub fn module_file(&self, spec: &str, sub: &str) -> Option<PathBuf> {
         let (module, rest) = spec.split_once('/')?;
         Some(self.modules.get(module)?.join(sub).join(rest))
     }
 
-    /// Remplace les symboles d'un fichier par ceux du tampon en cours d'édition.
+    /// Replaces the symbols of a file by those of the buffer being edited.
     pub fn update(&mut self, path: &Path, src: &str) {
         let syms = symbols(path, src);
-        // Pendant la frappe, un fichier cassé ne doit pas faire disparaître ses classes.
+        // While typing, a broken file must not make its classes disappear.
         if syms.is_empty() && parse(src).error.is_some() {
             return;
         }
@@ -253,7 +257,7 @@ impl Index {
         }
     }
 
-    /// Qui utilise ce gabarit ?
+    /// Who uses this template?
     pub fn callers(&self, template: &Path) -> Vec<&Call> {
         let same = |p: &Path| p == template || std::fs::canonicalize(p).ok() == std::fs::canonicalize(template).ok();
         let mut found: Vec<&Call> = self
@@ -272,14 +276,12 @@ impl Index {
 
     pub fn find(&self, name: &str, kinds: &[DefKind]) -> Option<&Symbol> {
         let name = name.trim_start_matches("::").to_lowercase();
-        self.symbols()
-            .filter(|s| kinds.contains(&s.kind) && s.name.to_lowercase() == name)
-            .min_by_key(|s| &s.path)
+        self.symbols().filter(|s| kinds.contains(&s.kind) && s.name.to_lowercase() == name).min_by_key(|s| &s.path)
     }
 }
 
 fn template_calls(src: &str) -> Vec<Call> {
-    use crate::parser::{children, Node, K};
+    use crate::parser::{K, Node, children};
     fn declared(n: &Node, set: &mut HashSet<String>) {
         match &n.k {
             K::Assign(l, _) => match &l.k {
@@ -359,7 +361,7 @@ fn symbols(path: &Path, src: &str) -> Vec<Symbol> {
         .collect()
 }
 
-/// Types déclarés avec la Resource API : `register_type(name: ..., attributes: {...})`.
+/// Types declared with the Resource API: `register_type(name: ..., attributes: {...})`.
 fn resource_api(src: &str, new: &dyn Fn(DefKind, String, usize) -> Symbol, out: &mut Vec<Symbol>) {
     let quoted = |t: &str| -> Option<String> {
         let t = t.trim_start();
@@ -384,7 +386,7 @@ fn resource_api(src: &str, new: &dyn Fn(DefKind, String, usize) -> Symbol, out: 
     }
 }
 
-/// Lecture sommaire des types et fonctions écrits en Ruby, sans exécuter de Ruby.
+/// Rough reading of the types and functions written in Ruby, without running Ruby.
 fn ruby_symbols(path: &Path, src: &str) -> Vec<Symbol> {
     let arg = |line: &str, call: &str| -> Option<(usize, String)> {
         let at = line.find(call)?;
@@ -413,7 +415,7 @@ fn ruby_symbols(path: &Path, src: &str) -> Vec<Symbol> {
         resource_api(src, &new, &mut out);
         return out;
     }
-    // Des paramètres générés par une boucle sont invisibles : on ne vérifie alors rien.
+    // Parameters generated by a loop cannot be seen: then nothing is checked.
     let dynamic = [".each", "instance_eval", "class_eval", "instance_exec", "send("].iter().any(|m| src.contains(m));
     let mut offset = 0;
     let mut values: Vec<String> = Vec::new();
@@ -438,7 +440,7 @@ fn ruby_symbols(path: &Path, src: &str) -> Vec<Symbol> {
                                 values.push(format!("'{v}'"));
                             }
                         }
-                        // « Values » : liste close déclarée par newvalues.
+                        // "Values": closed list declared by newvalues.
                         if let Some(p) = sym.params.last_mut() {
                             if !list.contains('/') {
                                 p.ty = Some(format!("Values[{}]", values.join(", ")));
@@ -454,9 +456,16 @@ fn ruby_symbols(path: &Path, src: &str) -> Vec<Symbol> {
                 if t.starts_with("dispatch ") {
                     sym.sigs.push(Vec::new());
                 } else if let Some(sig) = sym.sigs.last_mut() {
-                    let kind = [("param ", 0), ("required_param ", 0), ("optional_param ", 1), ("repeated_param ", 2), ("optional_repeated_param ", 2), ("required_repeated_param ", 2)]
-                        .iter()
-                        .find(|k| t.starts_with(k.0));
+                    let kind = [
+                        ("param ", 0),
+                        ("required_param ", 0),
+                        ("optional_param ", 1),
+                        ("repeated_param ", 2),
+                        ("optional_repeated_param ", 2),
+                        ("required_repeated_param ", 2),
+                    ]
+                    .iter()
+                    .find(|k| t.starts_with(k.0));
                     if let Some((call, kind)) = kind {
                         let rest = t[call.len()..].trim_start();
                         if let Some(q) = rest.chars().next().filter(|c| matches!(c, '\'' | '"')) {

@@ -5,11 +5,11 @@ use crate::check::{line_col, read, write_atomic};
 use crate::docs::shorten;
 use crate::fix;
 use crate::parser::DefKind;
-use crate::server::{uri_to_path, Session};
-use serde_json::{json, Value};
+use crate::server::{Session, uri_to_path};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// Projet interrogé par nom ou par position.
+/// Project asked by name or by position.
 pub struct Project {
     session: Session,
     roots: Vec<PathBuf>,
@@ -30,7 +30,7 @@ impl Project {
         path.canonicalize().is_ok_and(|p| self.roots.iter().any(|r| p.starts_with(r)))
     }
 
-    /// `fichier:ligne:colonne` ou nom (`classe`, `classe::parametre`, fonction, type).
+    /// `file:line:column` or name (`class`, `class::parameter`, function, type).
     fn locate(&mut self, target: &str) -> Result<Value, String> {
         let mut parts = target.rsplitn(3, ':');
         let (col, line, file) = (parts.next(), parts.next(), parts.next());
@@ -38,7 +38,7 @@ impl Project {
             let path = self.roots.first().map_or_else(|| PathBuf::from(file), |r| r.join(file));
             let path = path.canonicalize().map_err(|e| format!("{file} : {e}"))?;
             let text = read(&path)?;
-            let content = text.split('\n').nth(line.saturating_sub(1)).ok_or("ligne hors du fichier")?;
+            let content = text.split('\n').nth(line.saturating_sub(1)).ok_or(tr!("line outside of the file", "ligne hors du fichier"))?;
             let character: usize = content.chars().take(col.saturating_sub(1)).map(char::len_utf16).sum();
             self.session.open(&path, &text);
             return Ok(json!({"textDocument": {"uri": file_uri(&path)}, "position": {"line": line - 1, "character": character}}));
@@ -48,8 +48,8 @@ impl Project {
         let (symbol, member) = match self.session.index().find(name, &kinds) {
             Some(s) => (s.clone(), None),
             None => {
-                let (class, param) = name.rsplit_once("::").ok_or_else(|| format!("nom introuvable : {target}"))?;
-                let s = self.session.index().find(class, &kinds).ok_or_else(|| format!("nom introuvable : {target}"))?;
+                let (class, param) = name.rsplit_once("::").ok_or_else(|| trf!("name not found: {target}", "nom introuvable : {target}"))?;
+                let s = self.session.index().find(class, &kinds).ok_or_else(|| trf!("name not found: {target}", "nom introuvable : {target}"))?;
                 (s.clone(), Some(param.trim_start_matches('$').to_string()))
             }
         };
@@ -62,7 +62,7 @@ impl Project {
                     .iter()
                     .find(|o| o.def && o.key == crate::nav::Key::Member(symbol.name.clone(), m.clone()))
                     .map(|o| o.s)
-                    .ok_or_else(|| format!("{} ne déclare pas ${m}", symbol.name))?
+                    .ok_or_else(|| trf!("{} does not declare ${m}", "{} ne déclare pas ${m}", symbol.name))?
             }
         };
         let at = at.min(text.len());
@@ -72,7 +72,7 @@ impl Project {
         Ok(json!({"textDocument": {"uri": file_uri(&symbol.path)}, "position": {"line": text[..at].matches('\n').count(), "character": character}}))
     }
 
-    /// Une position LSP rendue lisible : fichier, ligne, colonne et contenu de la ligne.
+    /// An LSP position made readable: file, line, column and content of the line.
     fn place(&self, uri: &str, range: &Value) -> Value {
         let Some(path) = uri_to_path(uri) else { return Value::Null };
         let text = read(&path).unwrap_or_default();
@@ -86,7 +86,7 @@ impl Project {
         let params = self.locate(target)?;
         let found = self.session.request("textDocument/definition", &params)?;
         if found.is_null() {
-            return Err("définition introuvable".into());
+            return Err(tr!("definition not found", "définition introuvable").into());
         }
         Ok(self.place(found["uri"].as_str().unwrap_or(""), &found["range"]))
     }
@@ -101,7 +101,10 @@ impl Project {
         let mut params = self.locate(target)?;
         params["newName"] = json!(new_name);
         let result = self.session.request("textDocument/rename", &params)?;
-        let changes = result["changes"].as_object().ok_or("ce nom ne peut pas être renommé (natif, fait, ressource, ou nouveau nom invalide)")?;
+        let changes = result["changes"].as_object().ok_or(tr!(
+            "this name cannot be renamed (built-in, fact, resource, or invalid new name)",
+            "ce nom ne peut pas être renommé (natif, fait, ressource, ou nouveau nom invalide)"
+        ))?;
         let mut report = Vec::new();
         let mut files = Vec::new();
         for (uri, edits) in changes {
@@ -128,9 +131,9 @@ impl Project {
             files.push((path, new));
         }
         if write {
-            // Tout vérifier avant d'écrire quoi que ce soit.
+            // Check everything before writing anything.
             if let Some((p, _)) = files.iter().find(|f| !self.inside(&f.0)) {
-                return Err(format!("écriture refusée hors du projet : {}", p.display()));
+                return Err(trf!("writing refused outside of the project: {}", "écriture refusée hors du projet : {}", p.display()));
             }
             for (path, text) in &files {
                 write_atomic(path, text)?;
@@ -141,14 +144,14 @@ impl Project {
         Ok(json!({"written": write, "edits": report}))
     }
 
-    /// Ce qu'il faut savoir pour utiliser une classe, un define, une fonction ou un type.
+    /// What is needed to use a class, define, function or type.
     pub fn describe(&mut self, name: &str) -> Result<Value, String> {
         let kinds = [DefKind::Class, DefKind::Define, DefKind::Function, DefKind::TypeAlias, DefKind::Plan];
         if let Some(s) = self.session.index().find(name, &kinds) {
             let text = read(&s.path)?;
             let (summary, docs) = split_doc(&s.doc);
-            // Une interface très large ne doit pas noyer la réponse : une ligne par
-            // paramètre, et le détail avec « nom::parametre ».
+            // A very large interface must not flood the answer: one line per
+            // parameter, and the detail with "name::parameter".
             let compact = s.params.len() > 40;
             let params: Vec<Value> = s
                 .params
@@ -186,7 +189,7 @@ impl Project {
         if let Some(doc) = builtins.functions.get(name) {
             return Ok(json!({"name": name, "kind": "native function", "doc": doc}));
         }
-        Err(format!("nom introuvable : {name}"))
+        Err(trf!("name not found: {name}", "nom introuvable : {name}"))
     }
 
     pub fn symbols(&mut self, query: &str) -> Value {
@@ -204,11 +207,11 @@ impl Project {
     }
 }
 
-/// Documentation puppet-strings : le texte général, puis chaque « @param ».
+/// puppet-strings documentation: the general text, then each "@param".
 fn split_doc(doc: &str) -> (String, Vec<(String, String)>) {
     let mut summary = String::new();
     let mut params: Vec<(String, String)> = Vec::new();
-    let mut current: Option<bool> = None; // Some(true) : dans un « @param ».
+    let mut current: Option<bool> = None; // Some(true): inside an "@param".
     for line in doc.lines() {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("@param ") {

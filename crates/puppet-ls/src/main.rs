@@ -1,3 +1,7 @@
+// The tr! and trf! macros (messages in English or French), for every module.
+#[macro_use]
+extern crate puppet_analysis;
+
 mod complete;
 mod docs;
 mod nav;
@@ -7,13 +11,34 @@ mod server;
 mod tests;
 
 // The analysis modules, at the root of the crate like the modules above.
-pub use puppet_analysis::{builtins, check, data, epp, erb, fix, index, lexer, lint, parser, sem, style, types};
+pub use puppet_analysis::{builtins, check, data, epp, erb, fix, i18n, index, lexer, lint, parser, sem, style, types};
 
 use project::Project;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "puppet-ls : serveur de langage et outils pour Puppet / OpenVox
+const HELP_EN: &str = "puppet-ls: language server and tools for Puppet / OpenVox
+
+Editor:
+  puppet-ls [--stdio]                      LSP server
+
+Query the project (answers in JSON):
+  puppet-ls describe NAME                  parameters, types and documentation
+  puppet-ls symbols [TEXT]                 classes, defines, functions, types
+  puppet-ls definition TARGET
+  puppet-ls references TARGET
+  puppet-ls rename TARGET NEW [--write]
+
+TARGET: a name (class, class::param, function) or file:line:column.
+
+Options:
+  --openvox 8|9          OpenVox version (default: 9); same as --target
+  --root DIR             project or modules to index (repeatable)
+
+Messages are in French when LANG is French (PUPPET_LS_LANG=en|fr to choose).
+The linter is a separate program: puppet-lint-rs.";
+
+const HELP_FR: &str = "puppet-ls : serveur de langage et outils pour Puppet / OpenVox
 
 Éditeur :
   puppet-ls [--stdio]                      serveur LSP
@@ -31,7 +56,12 @@ Options :
   --openvox 8|9          version visée (défaut : 9) ; --target est équivalent
   --root DOSSIER         projet ou modules à indexer (répétable)
 
+Messages en anglais si LANG n'est pas français (PUPPET_LS_LANG=en|fr pour choisir).
 Le linter est un programme à part : puppet-lint-rs.";
+
+fn help() -> &'static str {
+    if puppet_analysis::i18n::french() { HELP_FR } else { HELP_EN }
+}
 
 #[derive(Default)]
 struct Args {
@@ -45,12 +75,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut out = Args::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = |what: &str| it.next().cloned().ok_or(format!("{a} attend {what}"));
+        let mut value = |what: &str| it.next().cloned().ok_or(trf!("{a} expects {what}", "{a} attend {what}"));
         match a.as_str() {
-            "--openvox" | "--target" => out.version = Some(value("8 ou 9")?),
-            "--root" => out.roots.push(PathBuf::from(value("un dossier")?)),
+            "--openvox" | "--target" => out.version = Some(value(tr!("8 or 9", "8 ou 9"))?),
+            "--root" => out.roots.push(PathBuf::from(value(tr!("a directory", "un dossier"))?)),
             "--write" => out.write = true,
-            s if s.starts_with('-') => return Err(format!("option inconnue : {s}")),
+            s if s.starts_with('-') => return Err(trf!("unknown option: {s}", "option inconnue : {s}")),
             s => out.words.push(s.to_string()),
         }
     }
@@ -68,7 +98,7 @@ fn roots(a: &Args) -> Result<Vec<PathBuf>, String> {
 fn run_query(command: &str, a: Args) -> Result<ExitCode, String> {
     let version = a.version.clone().unwrap_or_else(|| "9".into());
     let mut project = Project::new(&roots(&a)?, &version);
-    let word = |i: usize| a.words.get(i).map(String::as_str).ok_or("argument manquant (voir --help)");
+    let word = |i: usize| a.words.get(i).map(String::as_str).ok_or(tr!("missing argument (see --help)", "argument manquant (voir --help)"));
     let value = match command {
         "describe" => project.describe(word(0)?)?,
         "symbols" => project.symbols(a.words.first().map_or("", String::as_str)),
@@ -90,15 +120,17 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("--help" | "-h") => {
-            println!("{HELP}");
+            println!("{}", help());
             Ok(ExitCode::SUCCESS)
         }
         None | Some("--stdio") => server::run().map(|_| ExitCode::SUCCESS).map_err(|e| e.to_string()),
-        Some("lint" | "fix") => Err("le linter est maintenant un programme à part : puppet-lint-rs".into()),
-        Some(a) => Err(format!("commande inconnue : {a}\n{HELP}")),
+        Some("lint" | "fix") => {
+            Err(tr!("the linter is now a separate program: puppet-lint-rs", "le linter est maintenant un programme à part : puppet-lint-rs").into())
+        }
+        Some(a) => Err(trf!("unknown command: {a}\n{}", "commande inconnue : {a}\n{}", help())),
     };
     result.unwrap_or_else(|e| {
-        eprintln!("puppet-ls : {e}");
+        eprintln!("puppet-ls: {e}");
         ExitCode::from(2)
     })
 }

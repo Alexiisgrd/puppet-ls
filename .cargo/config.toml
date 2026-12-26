@@ -1,0 +1,3 @@
+# The tests check the English messages, whatever the language of the machine.
+[env]
+PUPPET_LS_LANG = "en"

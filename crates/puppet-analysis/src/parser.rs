@@ -1,7 +1,7 @@
-//! Analyseur syntaxique à descente récursive. Il ne construit pas d'arbre complet :
-//! il relève ce dont la complétion, la navigation et le linter ont besoin.
+//! Recursive descent parser. It does not build a full tree: it notes what
+//! completion, navigation and the linter need.
 
-use crate::lexer::{lex, Kind, Token};
+use crate::lexer::{Kind, Token, lex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefKind {
@@ -91,11 +91,11 @@ pub struct Parsed {
     pub class_refs: Vec<Ref>,
     pub case_without_default: Vec<usize>,
     pub reassigned: Vec<Ref>,
-    /// Première erreur de syntaxe (début, fin, message).
+    /// First syntax error (start, end, message).
     pub error: Option<(usize, usize, String)>,
 }
 
-/// Nœud de l'arbre syntaxique.
+/// Node of the syntax tree.
 #[derive(Debug, Clone)]
 pub struct Node {
     pub s: usize,
@@ -123,7 +123,7 @@ pub struct NBody {
 #[derive(Debug, Clone)]
 pub struct NParam {
     pub name: String,
-    /// Position du « $ ».
+    /// Position of the "$".
     pub s: usize,
     pub ty: Option<Box<Node>>,
     pub default: Option<Box<Node>>,
@@ -134,8 +134,12 @@ pub struct NParam {
 #[allow(dead_code)]
 pub enum K {
     Var(String),
-    /// Texte littéral (None si interpolé) et morceaux de code interpolés.
-    Str { text: Option<String>, parts: Vec<Node>, quote: u8 },
+    /// Literal text (None when interpolated) and pieces of interpolated code.
+    Str {
+        text: Option<String>,
+        parts: Vec<Node>,
+        quote: u8,
+    },
     Num(String),
     Regex,
     Name(String),
@@ -146,25 +150,52 @@ pub enum K {
     Binary(String, Box<Node>, Box<Node>),
     Unary(String, Box<Node>),
     Assign(Box<Node>, Box<Node>),
-    Call { name: Box<Node>, args: Vec<Node>, lambda: Option<Box<Node>> },
-    Method { recv: Box<Node>, name: String, args: Vec<Node>, lambda: Option<Box<Node>> },
-    Lambda { params: Vec<NParam>, body: Vec<Node> },
+    Call {
+        name: Box<Node>,
+        args: Vec<Node>,
+        lambda: Option<Box<Node>>,
+    },
+    Method {
+        recv: Box<Node>,
+        name: String,
+        args: Vec<Node>,
+        lambda: Option<Box<Node>>,
+    },
+    Lambda {
+        params: Vec<NParam>,
+        body: Vec<Node>,
+    },
     Selector(Box<Node>, Pairs),
-    If { unless: bool, branches: Vec<(Node, Vec<Node>)>, other: Option<Vec<Node>> },
+    If {
+        unless: bool,
+        branches: Vec<(Node, Vec<Node>)>,
+        other: Option<Vec<Node>>,
+    },
     Case(Box<Node>, Vec<(Vec<Node>, Vec<Node>)>),
-    Resource { ty: Box<Node>, kind: ResKind, virt: u8, bodies: Vec<NBody> },
+    Resource {
+        ty: Box<Node>,
+        kind: ResKind,
+        virt: u8,
+        bodies: Vec<NBody>,
+    },
     Collector(Box<Node>, Option<Box<Node>>, Vec<NAttr>),
-    Def { kind: DefKind, name: String, name_s: usize, params: Vec<NParam>, parent: Option<(String, usize)>, returns: Option<Box<Node>>, body: Vec<Node> },
+    Def {
+        kind: DefKind,
+        name: String,
+        name_s: usize,
+        params: Vec<NParam>,
+        parent: Option<(String, usize)>,
+        returns: Option<Box<Node>>,
+        body: Vec<Node>,
+    },
     NodeDef(Vec<Node>, Vec<Node>),
     TypeAlias(String, usize, Box<Node>),
     Relation(Box<Node>, String, usize, Box<Node>),
     Error,
 }
 
-const STATEMENT_CALLS: &[&str] = &[
-    "require", "realize", "include", "contain", "tag", "debug", "info", "notice", "warning", "err",
-    "fail", "import", "break", "next", "return",
-];
+const STATEMENT_CALLS: &[&str] =
+    &["require", "realize", "include", "contain", "tag", "debug", "info", "notice", "warning", "err", "fail", "import", "break", "next", "return"];
 const MAX_DEPTH: usize = 150;
 
 pub fn parse(src: &str) -> Parsed {
@@ -179,14 +210,14 @@ fn parse_nested(src: &str, depth: usize) -> Parsed {
             p.out.ast.push(n);
         }
         if p.i == before {
-            p.fail("élément inattendu");
+            p.fail(tr!("unexpected element", "élément inattendu"));
             p.i += 1;
         }
     }
     p.out
 }
 
-/// Signature d'un gabarit EPP : `| Type $a, $b = 1 |` suivie du code.
+/// Signature of an EPP template: `| Type $a, $b = 1 |` followed by the code.
 pub fn parse_epp_code(src: &str) -> (Option<Vec<NParam>>, Parsed) {
     let mut p = Parser::new(src, 0);
     p.template = true;
@@ -199,7 +230,7 @@ pub fn parse_epp_code(src: &str) -> (Option<Vec<NParam>>, Parsed) {
             p.out.ast.push(n);
         }
         if p.i == before {
-            p.fail("élément inattendu");
+            p.fail(tr!("unexpected element", "élément inattendu"));
             p.i += 1;
         }
     }
@@ -215,11 +246,11 @@ struct Parser<'a> {
     scopes: Vec<(usize, usize)>,
     assigned: Vec<Vec<String>>,
     out: Parsed,
-    /// Gabarit EPP : une valeur seule y est affichée, pas ignorée.
+    /// EPP template: a lone value is output there, not ignored.
     template: bool,
-    /// En cours de lecture de la signature d'un EPP : paramètres nommés, ordre libre.
+    /// Reading the signature of an EPP: named parameters, in any order.
     epp_signature: bool,
-    /// (début des corps, heredoc, fin de son corps) du dernier heredoc lu.
+    /// (start of the bodies, heredoc, end of its body) of the last heredoc read.
     heredoc_end: Option<(usize, usize, usize)>,
 }
 
@@ -228,12 +259,24 @@ impl<'a> Parser<'a> {
         let all = lex(src);
         let mut toks: Vec<Token> = all.iter().copied().filter(|t| t.kind != Kind::Comment).collect();
         toks.push(Token { kind: Kind::Eof, start: src.len(), end: src.len(), space: true, bol: true, unterminated: false });
-        let mut p = Parser { src, all, toks, i: 0, depth, scopes: vec![(0, usize::MAX)], assigned: vec![Vec::new()], out: Parsed::default(), epp_signature: false, heredoc_end: None, template: false };
+        let mut p = Parser {
+            src,
+            all,
+            toks,
+            i: 0,
+            depth,
+            scopes: vec![(0, usize::MAX)],
+            assigned: vec![Vec::new()],
+            out: Parsed::default(),
+            epp_signature: false,
+            heredoc_end: None,
+            template: false,
+        };
         if let Some(t) = p.all.iter().find(|t| t.unterminated) {
             let what = match t.kind {
-                Kind::Comment => "commentaire non refermé",
-                Kind::Heredoc => "heredoc non refermé",
-                _ => "chaîne non refermée",
+                Kind::Comment => tr!("unclosed comment", "commentaire non refermé"),
+                Kind::Heredoc => tr!("unclosed heredoc", "heredoc non refermé"),
+                _ => tr!("unclosed string", "chaîne non refermée"),
             };
             p.out.error = Some((t.start, (t.start + 1).min(src.len()), what.into()));
         }
@@ -276,27 +319,23 @@ impl<'a> Parser<'a> {
             return;
         }
         let t = self.peek();
-        let found = if t.kind == Kind::Eof {
-            "la fin du fichier".to_string()
-        } else {
-            format!("« {} »", self.text(t))
-        };
+        let found = if t.kind == Kind::Eof { tr!("the end of the file", "la fin du fichier").to_string() } else { trf!("\"{}\"", "« {} »", self.text(t)) };
         let start = if t.kind == Kind::Eof { self.src.trim_end().len().saturating_sub(1) } else { t.start };
         let mut start = start;
         while !self.src.is_char_boundary(start) {
             start -= 1;
         }
-        self.out.error = Some((start, t.end.max(start), format!("{msg} (trouvé {found})")));
+        self.out.error = Some((start, t.end.max(start), trf!("{msg} (found {found})", "{msg} (trouvé {found})")));
     }
     fn expect(&mut self, s: &str) -> bool {
         if self.eat(s) {
             return true;
         }
-        self.fail(&format!("« {s} » attendu"));
+        self.fail(&trf!("\"{s}\" expected", "« {s} » attendu"));
         false
     }
 
-    /// Commentaires collés au-dessus de la ligne contenant `pos`.
+    /// Comments right above the line holding `pos`.
     fn doc_above(&self, pos: usize) -> String {
         let head = &self.src[..pos];
         let head = &head[..head.rfind('\n').map_or(0, |p| p + 1)];
@@ -319,7 +358,7 @@ impl<'a> Parser<'a> {
         while self.at("->") || self.at("~>") || self.at("<-") || self.at("<~") {
             let op = self.bump();
             let Some(right) = self.operand() else {
-                self.fail("opérande attendu après la flèche");
+                self.fail(tr!("operand expected after the arrow", "opérande attendu après la flèche"));
                 break;
             };
             let s = left.s;
@@ -344,7 +383,7 @@ impl<'a> Parser<'a> {
             "plan" if n1.kind == Kind::Name => return Some(self.definition(DefKind::Plan)),
             "type" if n1.kind == Kind::TypeName => return Some(self.type_alias()),
             "node" if !n1.is(self.src, "{") && !n1.is(self.src, "(") => return Some(self.node_def()),
-            "site" if n1.is(self.src, "{") => self.fail("le bloc « site » a été supprimé"),
+            "site" if n1.is(self.src, "{") => self.fail(tr!("the \"site\" block was removed", "le bloc « site » a été supprimé")),
             _ => {}
         }
         let mut virt = 0;
@@ -352,7 +391,7 @@ impl<'a> Parser<'a> {
             self.i += 1;
             virt = if self.text(t) == "@" { 1 } else { 2 };
             if self.peek().kind == Kind::Name && self.text(self.peek()) == "class" && self.nth(1).is(self.src, "{") {
-                self.fail("une classe ne peut pas être virtuelle ni exportée");
+                self.fail(tr!("a class cannot be virtual or exported", "une classe ne peut pas être virtuelle ni exportée"));
                 self.i += 1;
                 let ty = self.node(t.start, K::Name("class".into()));
                 return Some(self.resource(ty, "class".into(), t, ResKind::Normal, virt));
@@ -376,7 +415,7 @@ impl<'a> Parser<'a> {
             };
             if let Some((name, kind)) = form {
                 if virt > 0 && kind != ResKind::Normal {
-                    self.fail("seule une ressource peut être virtuelle ou exportée");
+                    self.fail(tr!("only a resource can be virtual or exported", "seule une ressource peut être virtuelle ou exportée"));
                 }
                 return Some(self.resource(e, name, first, kind, virt));
             }
@@ -399,7 +438,7 @@ impl<'a> Parser<'a> {
                 return Some(self.node(s, K::Call { name: Box::new(e), args, lambda: None }));
             }
         }
-        // Une valeur seule n'a pas d'effet, sauf en fin de bloc ou dans une relation.
+        // A lone value has no effect, except at the end of a block or in a relationship.
         let inert = match &e.k {
             K::Name(n) => !STATEMENT_CALLS.contains(&n.as_str()),
             K::Var(_) | K::Num(_) | K::Array(_) | K::Hash(_) => true,
@@ -411,7 +450,7 @@ impl<'a> Parser<'a> {
             let arrows = ["->", "~>", "<-", "<~"];
             let related = arrows.iter().any(|a| self.at(a) || (start_i > 0 && self.toks[start_i - 1].is(self.src, a)));
             if !(related || self.at("}") || self.peek().kind == Kind::Eof) && self.out.error.is_none() {
-                self.out.error = Some((e.s, e.e, format!("« {} » n'a aucun effet", self.src[e.s..e.e].trim())));
+                self.out.error = Some((e.s, e.e, trf!("\"{}\" has no effect", "« {} » n'a aucun effet", self.src[e.s..e.e].trim())));
             }
         }
         Some(e)
@@ -426,7 +465,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Relève les noms de classe passés à include/require/contain.
+    /// Notes the class names given to include/require/contain.
     fn class_arg(&mut self, n: &Node) {
         match &n.k {
             K::Array(items) => {
@@ -499,7 +538,7 @@ impl<'a> Parser<'a> {
         let end = self.prev_end();
         self.out.defs[idx].end = end;
         self.close_scope(kw.start, end, first_var);
-        // La documentation @param des puppet-strings complète les paramètres.
+        // The @param documentation of puppet-strings completes the parameters.
         let doc = self.out.defs[idx].doc.clone();
         for p in &mut self.out.defs[idx].params {
             p.doc = param_doc(&doc, &p.name);
@@ -529,13 +568,13 @@ impl<'a> Parser<'a> {
             let mut nty = None;
             if self.peek().kind == Kind::TypeName {
                 let s = self.peek().start;
-                // « String *$x » n'est pas une multiplication.
+                // "String *$x" is not a multiplication.
                 nty = Some(Box::new(self.postfix()));
                 ty = Some(self.src[s..self.prev_end().max(s)].to_string());
             }
             let rest = self.eat("*");
             if self.peek().kind != Kind::Var {
-                self.fail("paramètre « $nom » attendu");
+                self.fail(tr!("parameter \"$name\" expected", "paramètre « $nom » attendu"));
                 break;
             }
             let v = self.bump();
@@ -548,16 +587,24 @@ impl<'a> Parser<'a> {
                 nd = Some(Box::new(self.expression()));
                 default = Some(self.src[s..self.prev_end().max(s)].to_string());
             }
-            // Dans une lambda, les paramètres obligatoires précèdent les optionnels.
+            // In a lambda, the required parameters come before the optional ones.
             if open == "|" && !self.epp_signature {
                 if default.is_some() {
                     optional = true;
                 } else if optional && !rest && self.out.error.is_none() {
-                    self.out.error = Some((v.start, v.end, "paramètre obligatoire après un paramètre optionnel".into()));
+                    self.out.error = Some((
+                        v.start,
+                        v.end,
+                        tr!("required parameter after an optional parameter", "paramètre obligatoire après un paramètre optionnel").into(),
+                    ));
                 }
             }
             if rest && !self.at(close) && !(self.at(",") && self.nth(1).is(self.src, close)) && self.out.error.is_none() {
-                self.out.error = Some((v.start, v.end, "le paramètre variadique « * » doit être le dernier".into()));
+                self.out.error = Some((
+                    v.start,
+                    v.end,
+                    tr!("the variadic \"*\" parameter must be the last one", "le paramètre variadique « * » doit être le dernier").into(),
+                ));
             }
             out.push(Param { name: name.clone(), ty, default, doc: String::new(), rest });
             nodes.push(NParam { name, s: v.start, ty: nty, default: nd, rest });
@@ -648,7 +695,7 @@ impl<'a> Parser<'a> {
                 out.extend(self.statement());
             }
             if self.i == before {
-                self.fail("élément inattendu dans le bloc");
+                self.fail(tr!("unexpected element in the block", "élément inattendu dans le bloc"));
                 self.i += 1;
             }
         }
@@ -676,7 +723,7 @@ impl<'a> Parser<'a> {
             let mut body = Body { title: None, attrs: Vec::new(), splat: false, trailing_comma: false };
             let mut nbody = NBody { title: None, attrs: Vec::new() };
             if !bodies.is_empty() && self.attr_start() {
-                self.fail("titre de ressource attendu après « ; »");
+                self.fail(tr!("resource title expected after \";\"", "titre de ressource attendu après « ; »"));
             }
             if !self.attr_start() {
                 let e = self.expression();
@@ -696,7 +743,7 @@ impl<'a> Parser<'a> {
                 let name = self.bump();
                 let arrow = self.peek();
                 if !(self.eat("=>") || self.eat("+>")) {
-                    self.fail("« => » attendu");
+                    self.fail(tr!("\"=>\" expected", "« => » attendu"));
                     break;
                 }
                 let s = self.peek().start;
@@ -731,7 +778,7 @@ impl<'a> Parser<'a> {
         let at = self.peek().start;
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            self.fail("expression trop imbriquée");
+            self.fail(tr!("expression nested too deep", "expression trop imbriquée"));
             self.depth -= 1;
             self.bump();
             return self.node(at, K::Error);
@@ -740,16 +787,20 @@ impl<'a> Parser<'a> {
         let r = if self.at("=") || self.at("+=") || self.at("-=") {
             let op = self.bump();
             if self.text(op) != "=" && self.out.error.is_none() {
-                self.out.error = Some((op.start, op.end, "les opérateurs += et -= n'existent plus dans Puppet".into()));
+                self.out.error = Some((
+                    op.start,
+                    op.end,
+                    tr!("the += and -= operators no longer exist in Puppet", "les opérateurs += et -= n'existent plus dans Puppet").into(),
+                ));
             }
             match &lhs.k {
                 K::Var(name) => {
                     let bad = if name.contains("::") {
-                        Some("impossible d'affecter une variable d'un autre espace de noms")
+                        Some(tr!("cannot assign a variable of another namespace", "impossible d'affecter une variable d'un autre espace de noms"))
                     } else if name.bytes().all(|c| c.is_ascii_digit()) {
-                        Some("les variables numériques sont en lecture seule")
+                        Some(tr!("numeric variables are read-only", "les variables numériques sont en lecture seule"))
                     } else if name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                        Some("un nom de variable commence par une minuscule")
+                        Some(tr!("a variable name starts with a lowercase letter", "un nom de variable commence par une minuscule"))
                     } else {
                         None
                     };
@@ -762,7 +813,7 @@ impl<'a> Parser<'a> {
                         self.out.reassigned.push(Ref { name: name.clone(), start: v.start, end: v.end });
                     }
                     self.declare(&name, v, false);
-                    // Une affectation dans un if/case n'est pas une réaffectation certaine.
+                    // An assignment in an if/case is not a certain reassignment.
                     if self.depth <= 2 {
                         self.assigned.last_mut().unwrap().push(name);
                     }
@@ -770,7 +821,11 @@ impl<'a> Parser<'a> {
                 K::Array(_) => {}
                 _ => {
                     if self.out.error.is_none() {
-                        self.out.error = Some((op.start, op.end, "affectation impossible ici (« == » pour comparer ?)".into()));
+                        self.out.error = Some((
+                            op.start,
+                            op.end,
+                            tr!("assignment not possible here (\"==\" to compare?)", "affectation impossible ici (« == » pour comparer ?)").into(),
+                        ));
                     }
                 }
             }
@@ -788,7 +843,7 @@ impl<'a> Parser<'a> {
         let e = self.expression();
         let has_assign = self.toks[first..self.i].iter().find(|t| t.is(self.src, "=")).copied();
         if let (Some(op), None) = (has_assign, &self.out.error) {
-            self.out.error = Some((op.start, op.end, "« = » dans une condition (utiliser « == »)".into()));
+            self.out.error = Some((op.start, op.end, tr!("\"=\" in a condition (use \"==\")", "« = » dans une condition (utiliser « == »)").into()));
         }
         e
     }
@@ -823,7 +878,7 @@ impl<'a> Parser<'a> {
             let rhs = self.binary(p);
             let s = lhs.s;
             links += 1;
-            // Une chaîne démesurée d'opérateurs ferait déborder les parcours récursifs.
+            // A huge chain of operators would overflow the recursive walks.
             if links > MAX_DEPTH {
                 lhs = self.node(s, K::Error);
                 continue;
@@ -938,7 +993,7 @@ impl<'a> Parser<'a> {
             } else if t.is(self.src, ".") {
                 self.i += 1;
                 if self.peek().kind != Kind::Name {
-                    self.fail("nom de fonction attendu après « . »");
+                    self.fail(tr!("function name expected after \".\"", "nom de fonction attendu après « . »"));
                     break;
                 }
                 let name = self.bump();
@@ -963,7 +1018,8 @@ impl<'a> Parser<'a> {
                     cases = self.pairs();
                 }
                 if cases.iter().filter(|c| matches!(&c.0.k, K::Name(x) if x == "default")).count() > 1 && self.out.error.is_none() {
-                    self.out.error = Some((t.start, t.end, "deux branches « default » dans le sélecteur".into()));
+                    self.out.error =
+                        Some((t.start, t.end, tr!("two \"default\" branches in the selector", "deux branches « default » dans le sélecteur").into()));
                 }
                 n = self.node(s, K::Selector(Box::new(n), cases));
             } else if (t.is(self.src, "<|") || t.is(self.src, "<<|")) && matches!(n.k, K::Type(_)) {
@@ -976,7 +1032,7 @@ impl<'a> Parser<'a> {
                     while self.peek().kind == Kind::Name {
                         let a = self.bump();
                         if !(self.eat("=>") || self.eat("+>")) {
-                            self.fail("« => » attendu");
+                            self.fail(tr!("\"=>\" expected", "« => » attendu"));
                         }
                         let value = self.expression();
                         attrs.push(NAttr { name: self.text(a).into(), s: a.start, e: a.end, value });
@@ -1002,7 +1058,7 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 if self.text(t) == "$" || self.text(t) == "$::" {
                     self.i -= 1;
-                    self.fail("nom de variable attendu après « $ »");
+                    self.fail(tr!("variable name expected after \"$\"", "nom de variable attendu après « $ »"));
                     self.i += 1;
                 }
                 K::Var(self.text(t)[1..].to_string())
@@ -1040,7 +1096,7 @@ impl<'a> Parser<'a> {
                     branches.push((c, self.block()));
                     while self.at("elsif") {
                         if unless {
-                            self.fail("« unless » n'accepte pas « elsif »");
+                            self.fail(tr!("\"unless\" does not accept \"elsif\"", "« unless » n'accepte pas « elsif »"));
                         }
                         self.i += 1;
                         let c = self.condition();
@@ -1051,7 +1107,7 @@ impl<'a> Parser<'a> {
                 }
                 "case" => return self.case(),
                 "elsif" | "else" | "and" | "or" | "in" | "inherits" => {
-                    self.fail("mot-clé inattendu");
+                    self.fail(tr!("unexpected keyword", "mot-clé inattendu"));
                     K::Error
                 }
                 _ => {
@@ -1071,7 +1127,7 @@ impl<'a> Parser<'a> {
                     for (k, _) in &pairs {
                         if let K::Str { text: Some(x), .. } | K::Name(x) | K::Num(x) = &k.k {
                             if !seen.insert(x.clone()) && self.out.error.is_none() {
-                                self.out.error = Some((k.s, k.e, format!("clé « {x} » déclarée deux fois")));
+                                self.out.error = Some((k.s, k.e, trf!("key \"{x}\" declared twice", "clé « {x} » déclarée deux fois")));
                             }
                         }
                     }
@@ -1096,14 +1152,14 @@ impl<'a> Parser<'a> {
         self.node(s, k)
     }
 
-    /// Contenu d'un heredoc ; analyse ses interpolations et son éventuel JSON.
+    /// Content of a heredoc; analyses its interpolations and its JSON if any.
     fn heredoc(&mut self, t: Token) -> K {
         let spec = &self.src[t.start + 2..t.end];
         let spec = spec.trim_end_matches(')');
         let quoted = spec.trim_start().starts_with('"');
         let tag = spec.split(['/', ':']).next().unwrap_or("").trim().trim_matches('"').trim();
-        // Les corps se suivent, dans l'ordre d'ouverture, après la ligne courante. La fin
-        // du précédent est mémorisée : la recalculer serait quadratique.
+        // The bodies follow each other, in opening order, after the current line. The
+        // end of the previous one is remembered: computing it again would be quadratic.
         let first = self.src[t.end..].find('\n').map_or(self.src.len(), |p| t.end + p + 1);
         let (mut pos, done) = match self.heredoc_end {
             Some((line, at, end)) if line == first && at < t.start => (end, at + 1),
@@ -1152,13 +1208,14 @@ impl<'a> Parser<'a> {
                 text = text.replace("\\t", "\t");
             }
             if serde_json::from_str::<serde_json::Value>(&text).is_err() {
-                self.out.error = Some((t.start, t.end, "le heredoc « :json » ne contient pas du JSON valide".into()));
+                self.out.error =
+                    Some((t.start, t.end, tr!("the \":json\" heredoc does not hold valid JSON", "le heredoc « :json » ne contient pas du JSON valide").into()));
             }
         }
         K::Str { text: parts.is_empty().then_some(body), parts, quote: b'@' }
     }
 
-    /// Analyse le code interpolé (`$x`, `${ ... }`) d'une chaîne ou d'un heredoc.
+    /// Analyses the interpolated code (`$x`, `${ ... }`) of a string or heredoc.
     fn interpolations(&mut self, from: usize, to: usize) -> Vec<Node> {
         let mut out = Vec::new();
         if self.depth > MAX_DEPTH / 2 {
@@ -1206,7 +1263,7 @@ impl<'a> Parser<'a> {
             });
             let Some(c) = close else {
                 if self.out.error.is_none() {
-                    self.out.error = Some((i, i + 2, "interpolation « ${ » non refermée".into()));
+                    self.out.error = Some((i, i + 2, tr!("unclosed \"${\" interpolation", "interpolation « ${ » non refermée").into()));
                 }
                 return out;
             };
@@ -1218,12 +1275,12 @@ impl<'a> Parser<'a> {
                 let mut sub = parse_nested(code, self.depth);
                 if let Some((a, z, m)) = sub.error.take() {
                     if self.out.error.is_none() {
-                        self.out.error = Some((start + a, (start + z).min(j), format!("dans « ${{...}} » : {m}")));
+                        self.out.error = Some((start + a, (start + z).min(j), trf!("in \"${{...}}\": {m}", "dans « ${{...}} » : {m}")));
                     }
                 }
                 for mut n in sub.ast {
                     shift(&mut n, start);
-                    // « ${x[0]} » et « ${x.upcase} » désignent la variable x.
+                    // "${x[0]}" and "${x.upcase}" mean the variable x.
                     name_to_var(&mut n);
                     out.push(n);
                 }
@@ -1248,7 +1305,7 @@ impl<'a> Parser<'a> {
                 if self.at("default") {
                     defaults += 1;
                     if defaults == 2 {
-                        self.fail("deux branches « default » dans le « case »");
+                        self.fail(tr!("two \"default\" branches in the \"case\"", "deux branches « default » dans le « case »"));
                     }
                 }
                 values.push(self.expression());
@@ -1270,7 +1327,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Vrai si la ligne est le marqueur de fin d'un heredoc.
+/// True when the line is the end marker of a heredoc.
 fn closes(line: &str, tag: &str) -> bool {
     let l = line.trim();
     let l = l.strip_prefix('|').unwrap_or(l).trim_start();
@@ -1298,7 +1355,7 @@ fn unescape(body: &str, quote: u8) -> String {
     out
 }
 
-/// Parcourt les fils directs d'un nœud.
+/// Walks the direct children of a node.
 pub fn children<'a>(n: &'a Node, f: &mut dyn FnMut(&'a Node)) {
     let params = |ps: &'a [NParam], f: &mut dyn FnMut(&'a Node)| {
         for p in ps {
@@ -1381,7 +1438,7 @@ pub fn children<'a>(n: &'a Node, f: &mut dyn FnMut(&'a Node)) {
     }
 }
 
-/// Décale les positions d'un sous-arbre analysé à part.
+/// Shifts the positions of a subtree analysed apart.
 fn shift(n: &mut Node, by: usize) {
     n.s += by;
     n.e += by;
@@ -1435,7 +1492,7 @@ fn name_to_var(n: &mut Node) {
     }
 }
 
-/// Texte de `@param nom` dans un commentaire puppet-strings.
+/// Text of `@param name` in a puppet-strings comment.
 pub fn param_doc(doc: &str, name: &str) -> String {
     let mut out = String::new();
     let mut inside = false;

@@ -1,9 +1,9 @@
-//! Complétion : on déduit le contexte à partir des jetons situés avant le curseur.
+//! Completion: the context is worked out from the tokens before the cursor.
 
 use crate::builtins::{Builtins, DATA_TYPES, FACTS, KEYWORDS};
 use crate::index::{Index, Symbol};
-use crate::lexer::{lex, Kind, Token};
-use crate::parser::{parse, DefKind, Parsed};
+use crate::lexer::{Kind, Token, lex};
+use crate::parser::{DefKind, Parsed, parse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -19,15 +19,15 @@ pub enum ItemKind {
 
 #[derive(Debug, Clone)]
 pub struct Item {
-    /// Texte proposé à partir de `start`.
+    /// Text offered from `start`.
     pub word: String,
     pub full: String,
     pub kind: ItemKind,
     pub detail: String,
     pub doc: String,
-    /// Début (octet) du texte remplacé.
+    /// Start (byte) of the replaced text.
     pub start: usize,
-    /// Texte à ajouter devant `start` (espace de noms manquant).
+    /// Text to add before `start` (missing namespace).
     pub prefix: Option<(usize, String)>,
     pub snippet: Option<String>,
     rank: u8,
@@ -35,11 +35,11 @@ pub struct Item {
 
 struct Ctx<'a> {
     src: &'a str,
-    /// Jetons significatifs avant le mot en cours.
+    /// Significant tokens before the current word.
     toks: Vec<Token>,
-    /// Indices des ouvrants non refermés.
+    /// Indices of the unclosed opening tokens.
     stack: Vec<usize>,
-    /// Début du mot en cours (espace de noms compris).
+    /// Start of the current word (namespace included).
     word_start: usize,
     cursor: usize,
 }
@@ -89,8 +89,8 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    /// Ajoute `full` s'il correspond à ce qui est tapé. Le mot proposé commence toujours
-    /// par le dernier segment tapé : c'est ce qu'exigent ALE et la plupart des clients.
+    /// Adds `full` when it matches what is typed. The word offered always starts with
+    /// the last segment typed: ALE and most clients require it.
     #[allow(clippy::too_many_arguments)]
     fn add(&mut self, full: &str, kind: ItemKind, detail: &str, doc: &str, rank: u8) {
         let lower = full.to_lowercase();
@@ -103,7 +103,7 @@ impl Builder<'_> {
         let (word, prefix, extra) = if low_rest.starts_with(&self.leaf) {
             (rest.to_string(), None, 0)
         } else if self.ns.is_empty() && !self.leaf.is_empty() {
-            // « expl » doit trouver « foo::explosion ».
+            // "expl" must find "foo::explosion".
             let hit = full.match_indices("::").map(|(p, _)| p + 2).find(|&p| lower[p..].starts_with(&self.leaf));
             match hit {
                 Some(p) => (full[p..].to_string(), Some((self.ns_start, full[..p].to_string())), 1),
@@ -161,7 +161,7 @@ pub struct Request<'a> {
 pub fn complete(r: &Request) -> Vec<Item> {
     let before = &r.src[..r.cursor];
     let mut all = lex(before);
-    // Dans un commentaire : rien.
+    // In a comment: nothing.
     if all.last().is_some_and(|t| t.kind == Kind::Comment && t.end == r.cursor) {
         let t = all[all.len() - 1];
         if t.text(before).starts_with('#') || t.unterminated {
@@ -170,13 +170,13 @@ pub fn complete(r: &Request) -> Vec<Item> {
     }
     let parsed = parse(r.src);
 
-    // Le mot en cours : lettres, chiffres, « _ », « : » et « $ » juste avant le curseur.
+    // The current word: letters, digits, "_", ":" and "$" right before the cursor.
     let bytes = before.as_bytes();
     let mut ws = r.cursor;
     while ws > 0 && (bytes[ws - 1].is_ascii_alphanumeric() || matches!(bytes[ws - 1], b'_' | b':')) {
         ws -= 1;
     }
-    // Le « : » qui suit un titre de ressource ne fait pas partie du mot.
+    // The ":" after a resource title is not part of the word.
     while ws < r.cursor && bytes[ws] == b':' && !before[ws..].starts_with("::") {
         ws += 1;
     }
@@ -185,19 +185,10 @@ pub fn complete(r: &Request) -> Vec<Item> {
     let typed = &before[ws..r.cursor];
     let leaf_at = typed.rfind("::").map_or(0, |p| p + 2);
     let (ns, leaf) = typed.split_at(leaf_at);
-    let mut b = Builder {
-        items: Vec::new(),
-        ns,
-        leaf: leaf.to_lowercase(),
-        ns_start: ws,
-        leaf_start: ws + leaf_at,
-    };
+    let mut b = Builder { items: Vec::new(), ns, leaf: leaf.to_lowercase(), ns_start: ws, leaf_start: ws + leaf_at };
 
-    // Chaîne en cours de frappe.
-    let open_string = all
-        .last()
-        .copied()
-        .filter(|t| t.end == r.cursor && matches!(t.kind, Kind::SStr | Kind::DStr) && t.unterminated);
+    // String being typed.
+    let open_string = all.last().copied().filter(|t| t.end == r.cursor && matches!(t.kind, Kind::SStr | Kind::DStr) && t.unterminated);
 
     if dollar || brace_var {
         if open_string.is_some_and(|t| t.kind == Kind::SStr) {
@@ -276,30 +267,31 @@ fn in_string(r: &Request, c: &Ctx, b: &mut Builder) {
 }
 
 fn variables(r: &Request, parsed: &Parsed, b: &mut Builder, dollar: bool) {
-    // ALE considère « $ » comme partie du mot : il faut donc le reprendre dans la proposition.
+    // ALE takes "$" as part of the word: so the item must include it.
     let shift = usize::from(dollar && b.ns.is_empty());
     let sigil = if shift == 1 { "$" } else { "" };
     let mut found: Vec<(String, String, u8)> = Vec::new();
     for v in &parsed.vars {
         if v.scope.0 <= r.cursor && r.cursor <= v.scope.1 && v.offset + v.name.len() + 1 < r.cursor {
-            found.push((v.name.clone(), if v.param { "paramètre" } else { "variable locale" }.into(), 0));
+            found.push((v.name.clone(), if v.param { tr!("parameter", "paramètre") } else { tr!("local variable", "variable locale") }.into(), 0));
         }
     }
-    // Paramètres hérités de la classe parente.
+    // Parameters inherited from the parent class.
     let current = parsed.defs.iter().find(|d| d.start <= r.cursor && r.cursor <= d.end);
     if let Some(parent) = current.and_then(|d| d.inherits.as_deref())
-        && let Some(s) = r.index.find(parent, &[DefKind::Class]) {
-            for p in &s.params {
-                found.push((p.name.clone(), format!("hérité de {parent}"), 1));
-            }
+        && let Some(s) = r.index.find(parent, &[DefKind::Class])
+    {
+        for p in &s.params {
+            found.push((p.name.clone(), trf!("inherited from {parent}", "hérité de {parent}"), 1));
         }
+    }
     for name in ["facts", "trusted", "server_facts", "title", "name", "module_name", "environment"] {
         found.push((name.into(), "OpenVox".into(), 2));
     }
     if !b.ns.is_empty() {
         for s in r.index.symbols().filter(|s| s.kind == DefKind::Class) {
             for p in &s.params {
-                found.push((format!("{}::{}", s.name, p.name), format!("paramètre de {}", s.name), 1));
+                found.push((format!("{}::{}", s.name, p.name), trf!("parameter of {}", "paramètre de {}", s.name), 1));
             }
         }
     }
@@ -327,10 +319,14 @@ fn variables(r: &Request, parsed: &Parsed, b: &mut Builder, dollar: bool) {
     }
 }
 
-/// La ressource ou la liste de paramètres qui entoure le curseur.
+/// The resource or list of parameters around the cursor.
 enum Enclosing {
-    /// Corps de ressource : type, titre de classe éventuel, indice de l'accolade.
-    Resource { ty: String, class: Option<String>, open: usize },
+    /// Resource body: type, class title if any, index of the brace.
+    Resource {
+        ty: String,
+        class: Option<String>,
+        open: usize,
+    },
     ParamList,
     Other,
 }
@@ -348,9 +344,7 @@ fn enclosing(c: &Ctx) -> Enclosing {
     if !c.is(open, "{") {
         return Enclosing::Other;
     }
-    let starts_statement = |i: usize| {
-        i == 0 || c.toks[i].bol || matches!(c.text(i - 1), "{" | "}" | ";" | "->" | "~>" | "<-" | "<~" | "@" | "@@")
-    };
+    let starts_statement = |i: usize| i == 0 || c.toks[i].bol || matches!(c.text(i - 1), "{" | "}" | ";" | "->" | "~>" | "<-" | "<~" | "@" | "@@");
     let t = c.toks[p];
     if c.is(p, "class") {
         let title = c.toks.get(open + 1).map(|t| t.text(c.src).trim_matches(['\'', '"']).to_string());
@@ -384,7 +378,7 @@ fn enclosing(c: &Ctx) -> Enclosing {
     Enclosing::Other
 }
 
-/// (nom, détail, documentation) des paramètres d'un type, d'un define ou d'une classe.
+/// (name, detail, documentation) of the parameters of a type, define or class.
 fn params_of(r: &Request, ty: &str, class: Option<&str>) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     if let Some(t) = r.builtins.types.get(ty) {
@@ -402,9 +396,7 @@ fn params_of(r: &Request, ty: &str, class: Option<&str>) -> Vec<(String, String,
                 let mut detail = p.ty.clone().unwrap_or_default();
                 match &p.default {
                     Some(d) => detail = format!("{detail} = {d}"),
-                    None if !s.native && !p.ty.as_deref().is_some_and(|t| t.starts_with("Optional")) => {
-                        detail = format!("{detail} (requis)")
-                    }
+                    None if !s.native && !p.ty.as_deref().is_some_and(|t| t.starts_with("Optional")) => detail = format!("{detail} (requis)"),
                     None => {}
                 }
                 out.push((p.name.clone(), detail.trim().to_string(), p.doc.clone()));
@@ -422,11 +414,11 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
     let enc = enclosing(c);
 
     if let Some(i) = prev {
-        // class nom| : proposer le nom imposé par l'autoloader est inutile ici.
+        // class name|: offering the name the autoloader wants is useless here.
         if matches!(c.text(i), "class" | "define" | "function" | "node") && !c.is(i, "{") {
             return;
         }
-        // nom => |
+        // name => |
         if c.is(i, "=>") && i > 0 {
             if let Enclosing::Resource { ty, class, .. } = &enc {
                 let attr = c.text(i - 1);
@@ -437,31 +429,27 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
                         }
                     }
                 } else if let Some((_, detail, _)) = params_of(r, ty, class.as_deref()).iter().find(|p| p.0 == attr)
-                    && (detail.starts_with("Boolean") || detail.starts_with("Optional[Boolean")) {
-                        for v in ["true", "false"] {
-                            b.add(v, ItemKind::Value, "Boolean", "", 0);
-                        }
+                    && (detail.starts_with("Boolean") || detail.starts_with("Optional[Boolean"))
+                {
+                    for v in ["true", "false"] {
+                        b.add(v, ItemKind::Value, "Boolean", "", 0);
                     }
+                }
             }
             if matches!(c.text(i - 1), "require" | "before" | "subscribe" | "notify") {
                 for t in r.builtins.types.keys() {
-                    b.add(&capitalize(t), ItemKind::Type, "référence", "", 1);
+                    b.add(&capitalize(t), ItemKind::Type, tr!("reference", "référence"), "", 1);
                 }
-                b.add("Class", ItemKind::Type, "référence", "", 0);
+                b.add("Class", ItemKind::Type, tr!("reference", "référence"), "", 0);
             }
         }
     }
 
-    // Nom d'attribut dans un corps de ressource.
+    // Attribute name in a resource body.
     if let (Enclosing::Resource { ty, class, open }, Some(i)) = (&enc, prev) {
         let first_in_default = i == *open && *open > 0 && c.toks[*open - 1].kind == Kind::TypeName;
         if c.is(i, ":") || (c.is(i, ",") && c.stack.last() == Some(open)) || first_in_default {
-            let used: Vec<&str> = (*open..=i)
-                .rev()
-                .take_while(|&k| !c.is(k, ";"))
-                .filter(|&k| c.is(k, "=>") && k > 0)
-                .map(|k| c.text(k - 1))
-                .collect();
+            let used: Vec<&str> = (*open..=i).rev().take_while(|&k| !c.is(k, ";")).filter(|&k| c.is(k, "=>") && k > 0).map(|k| c.text(k - 1)).collect();
             let line_end = r.src[c.cursor..].split('\n').next().unwrap_or("");
             let arrow = !line_end.contains("=>");
             let mut add = |name: &str, detail: &str, doc: &str, rank: u8| {
@@ -479,12 +467,12 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
                 add(&n, &d, &doc, rank);
             }
             for (n, p) in &r.builtins.metaparams {
-                add(n, "métaparamètre", &p.doc, 2);
+                add(n, tr!("metaparameter", "métaparamètre"), &p.doc, 2);
             }
             return;
         }
         if c.is(i, "{") {
-            // « class { | » ou « file { | » : on attend un titre.
+            // "class { |" or "file { |": a title is expected.
             if ty == "class" {
                 classes(r, b, 0);
             }
@@ -492,21 +480,20 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
         }
     }
 
-    let type_position = matches!(enc, Enclosing::ParamList)
-        && prev.is_some_and(|i| matches!(c.text(i), "(" | ","))
+    let type_position = matches!(enc, Enclosing::ParamList) && prev.is_some_and(|i| matches!(c.text(i), "(" | ","))
         || c.stack.last().is_some_and(|&o| o > 0 && c.is(o, "[") && c.toks[o - 1].kind == Kind::TypeName);
     let upper = r.src[c.word_start..c.cursor].starts_with(|ch: char| ch.is_ascii_uppercase());
 
     if type_position || upper {
         for t in DATA_TYPES {
-            b.add(t, ItemKind::Type, "type de données", "", 0);
+            b.add(t, ItemKind::Type, tr!("data type", "type de données"), "", 0);
         }
         for s in r.index.symbols().filter(|s| s.kind == DefKind::TypeAlias) {
-            b.add(&s.name, ItemKind::Type, "alias de type", &s.doc, 0);
+            b.add(&s.name, ItemKind::Type, tr!("type alias", "alias de type"), &s.doc, 0);
         }
         if !type_position {
             for t in r.builtins.types.keys() {
-                b.add(&capitalize(t), ItemKind::Type, "référence", "", 1);
+                b.add(&capitalize(t), ItemKind::Type, tr!("reference", "référence"), "", 1);
             }
         }
         return;
@@ -515,14 +502,13 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
         return;
     }
 
-    // Position d'instruction ou d'expression.
-    let statement = prev.is_none_or(|i| c.toks.get(i).is_some_and(|_| {
-        matches!(c.text(i), "{" | "}" | ";") || r.src[c.toks[i].end..c.word_start].contains('\n')
-    }));
+    // Position of a statement or expression.
+    let statement =
+        prev.is_none_or(|i| c.toks.get(i).is_some_and(|_| matches!(c.text(i), "{" | "}" | ";") || r.src[c.toks[i].end..c.word_start].contains('\n')));
     if statement {
         for (k, snippet) in KEYWORDS {
             let n = b.items.len();
-            b.add(k, ItemKind::Keyword, "mot-clé", "", 0);
+            b.add(k, ItemKind::Keyword, tr!("keyword", "mot-clé"), "", 0);
             if b.items.len() > n {
                 b.items[n].snippet = Some(snippet.to_string());
             }
@@ -539,7 +525,7 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
         }
     } else {
         for k in ["true", "false", "undef", "default"] {
-            b.add(k, ItemKind::Keyword, "mot-clé", "", 0);
+            b.add(k, ItemKind::Keyword, tr!("keyword", "mot-clé"), "", 0);
         }
     }
     for (name, doc) in &r.builtins.functions {
@@ -547,9 +533,9 @@ fn in_code(r: &Request, parsed: &Parsed, c: &Ctx, b: &mut Builder) {
     }
     let _ = parsed;
     for s in r.index.symbols().filter(|s| s.kind == DefKind::Function) {
-        b.add(&s.name, ItemKind::Function, "fonction du projet", &s.doc, 1);
+        b.add(&s.name, ItemKind::Function, tr!("project function", "fonction du projet"), &s.doc, 1);
     }
-    // Sans lettre tapée, inutile de noyer la liste avec toutes les classes.
+    // Without a letter typed, no point flooding the list with every class.
     if !b.leaf.is_empty() || !b.ns.is_empty() {
         classes(r, b, 0);
     }

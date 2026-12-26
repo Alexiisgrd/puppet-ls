@@ -1,8 +1,8 @@
-//! Valeurs littérales et vérification des types Puppet. Tout ce qui est
-//! incertain est accepté : un faux positif coûte plus qu'un oubli.
+//! Literal values and checking of Puppet types. Whatever is uncertain is
+//! accepted: a false positive costs more than a miss.
 
 use crate::index::Index;
-use crate::parser::{parse, DefKind, Node, K};
+use crate::parser::{DefKind, K, Node, parse};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
@@ -69,7 +69,7 @@ fn size_ok(len: usize, args: &[Node]) -> bool {
     (len as f64) >= bound(args.first(), 0.0) && (len as f64) <= bound(args.get(1), f64::INFINITY)
 }
 
-/// La valeur est-elle acceptée par l'expression de type ?
+/// Does the type expression accept the value?
 pub fn accepts(ty: &Node, v: &Val, index: &Index, depth: usize) -> bool {
     if depth > 20 || *v == Val::Unknown {
         return true;
@@ -96,10 +96,13 @@ pub fn accepts(ty: &Node, v: &Val, index: &Index, depth: usize) -> bool {
             _ => name == "Values",
         },
         "Pattern" => matches!(v, Val::Str(_)),
-        "Optional" => *v == Val::Undef || args.first().is_none_or(|t| match &t.k {
-            K::Str { text: Some(s), .. } => *v == Val::Str(s.clone()),
-            _ => sub(t, v),
-        }),
+        "Optional" => {
+            *v == Val::Undef
+                || args.first().is_none_or(|t| match &t.k {
+                    K::Str { text: Some(s), .. } => *v == Val::Str(s.clone()),
+                    _ => sub(t, v),
+                })
+        }
         "NotUndef" => *v != Val::Undef && args.first().is_none_or(|t| sub(t, v)),
         "Variant" => args.is_empty() || args.iter().any(|t| sub(t, v)),
         "Array" => match v {
@@ -107,9 +110,7 @@ pub fn accepts(ty: &Node, v: &Val, index: &Index, depth: usize) -> bool {
             _ => false,
         },
         "Hash" => match v {
-            Val::Hash(h) => {
-                args.len() < 2 || h.iter().all(|(k, x)| sub(&args[0], k) && sub(&args[1], x)) && size_ok(h.len(), &args[2..])
-            }
+            Val::Hash(h) => args.len() < 2 || h.iter().all(|(k, x)| sub(&args[0], k) && sub(&args[1], x)) && size_ok(h.len(), &args[2..]),
             _ => false,
         },
         "Struct" => match (v, args.first().map(|a| &a.k)) {
@@ -128,13 +129,11 @@ pub fn accepts(ty: &Node, v: &Val, index: &Index, depth: usize) -> bool {
                     }
                 };
                 let known: Vec<_> = fields.iter().map(|(k, t)| (field(k), t)).collect();
-                if known.iter().any(|k| k.0 .0.is_none()) || h.iter().any(|(k, _)| *k == Val::Unknown) {
+                if known.iter().any(|k| k.0.0.is_none()) || h.iter().any(|(k, _)| *k == Val::Unknown) {
                     return true;
                 }
-                h.iter().all(|(k, x)| known.iter().any(|f| Val::Str(f.0 .0.clone().unwrap()) == *k && sub(f.1, x)))
-                    && known.iter().all(|((n, optional), t)| {
-                        *optional || h.iter().any(|(k, _)| *k == Val::Str(n.clone().unwrap())) || sub(t, &Val::Undef)
-                    })
+                h.iter().all(|(k, x)| known.iter().any(|f| Val::Str(f.0.0.clone().unwrap()) == *k && sub(f.1, x)))
+                    && known.iter().all(|((n, optional), t)| *optional || h.iter().any(|(k, _)| *k == Val::Str(n.clone().unwrap())) || sub(t, &Val::Undef))
             }
             (Val::Hash(_), _) => true,
             _ => false,
@@ -148,7 +147,7 @@ pub fn accepts(ty: &Node, v: &Val, index: &Index, depth: usize) -> bool {
     }
 }
 
-/// Même chose pour un type écrit sous forme de texte.
+/// The same for a type written as text.
 pub fn accepts_text(ty: &str, v: &Val, index: &Index) -> bool {
     parse(ty).ast.first().is_none_or(|t| accepts(t, v, index, 0))
 }

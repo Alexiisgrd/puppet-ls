@@ -1,11 +1,11 @@
-//! Présentation des symboles : signatures et documentation, en Markdown ou en texte.
-//! La complétion, le survol et l'aide à la signature partagent ce module.
+//! Presentation of the symbols: signatures and documentation, in Markdown or text.
+//! Completion, hover and signature help share this module.
 
 use crate::builtins::Signature;
 use crate::index::Symbol;
 use crate::parser::DefKind;
 
-/// Un paramètre tel qu'il s'écrit dans une signature.
+/// A parameter as written in a signature.
 pub fn builtin_param(p: &(String, String, String)) -> String {
     let (ty, name, mark) = p;
     let ty = shorten(ty, 40);
@@ -19,7 +19,7 @@ pub fn builtin_param(p: &(String, String, String)) -> String {
     }
 }
 
-/// Noms seuls, pour la liste de complétion : « (target, pattern, flags?) ».
+/// Names only, for the completion list: "(target, pattern, flags?)".
 pub fn builtin_names(s: &Signature) -> String {
     let names: Vec<String> = s
         .params
@@ -40,15 +40,15 @@ pub fn builtin_signature(name: &str, s: &Signature) -> String {
     format!("function {name}({}){returns}", params.join(", "))
 }
 
-/// Coupe un texte trop long sur une limite de caractère.
+/// Cuts a text that is too long on a character boundary.
 pub fn shorten(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        Some((at, _)) => format!("{}...", text[..at].trim_end()),
         None => text.to_string(),
     }
 }
 
-/// Documentation puppet-strings décomposée.
+/// puppet-strings documentation, split up.
 #[derive(Default)]
 pub struct Strings {
     pub summary: String,
@@ -120,7 +120,7 @@ pub fn parse_strings(doc: &str) -> Strings {
     out
 }
 
-/// Signature complète d'un symbole du projet, un paramètre par ligne.
+/// Full signature of a symbol of the project, one parameter per line.
 pub fn symbol_signature(s: &Symbol, returns: Option<&str>) -> String {
     let what = match s.kind {
         DefKind::Class => "class",
@@ -147,7 +147,7 @@ pub fn symbol_signature(s: &Symbol, returns: Option<&str>) -> String {
     let mut out = format!("{what} {}", s.name);
     if !params.is_empty() {
         let more = s.params.len().saturating_sub(30);
-        let more = if more > 0 { format!("\n  # … {more} autres paramètres") } else { String::new() };
+        let more = if more > 0 { trf!("\n  # ... {more} more parameters", "\n  # … {more} autres paramètres") } else { String::new() };
         out.push_str(&format!(" (\n{}{more}\n)", params.join(",\n")));
     }
     if let Some(r) = returns {
@@ -156,7 +156,7 @@ pub fn symbol_signature(s: &Symbol, returns: Option<&str>) -> String {
     out
 }
 
-/// Assemble signature, texte, paramètres et exemples.
+/// Puts together signature, text, parameters and examples.
 pub fn render(markdown: bool, code: &str, doc: &Strings) -> String {
     let fence = |c: &str| if markdown { format!("```puppet\n{}\n```", c.trim_end()) } else { c.trim_end().to_string() };
     let mut parts = vec![fence(code)];
@@ -176,7 +176,7 @@ pub fn render(markdown: bool, code: &str, doc: &Strings) -> String {
                 if markdown { format!("- `${n}` — {d}") } else { format!("  ${n} : {d}") }
             })
             .collect();
-        parts.push(format!("{}\n{}", if markdown { "**Paramètres**" } else { "Paramètres :" }, list.join("\n")));
+        parts.push(format!("{}\n{}", if markdown { tr!("**Parameters**", "**Paramètres**") } else { tr!("Parameters:", "Paramètres :") }, list.join("\n")));
     }
     if !doc.returns.is_empty() {
         parts.push(format!("{} {}", if markdown { "**Retour**" } else { "Retour :" }, doc.returns));

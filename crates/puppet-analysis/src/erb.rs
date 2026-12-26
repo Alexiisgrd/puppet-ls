@@ -1,12 +1,12 @@
-//! Gabarits ERB : extraction du code Ruby et des variables Puppet utilisées.
-//! Rien n'est exécuté ; « ruby -c » (analyse seule) est utilisé s'il existe.
+//! ERB templates: extraction of the Ruby code and of the Puppet variables used.
+//! Nothing is run; "ruby -c" (syntax check only) is used when it exists.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone)]
 pub struct VarRef {
-    /// « nom » pour @nom, « a::b » pour scope['a::b'].
+    /// "name" for @name, "a::b" for scope['a::b'].
     pub name: String,
     pub start: usize,
     pub end: usize,
@@ -15,14 +15,14 @@ pub struct VarRef {
 
 #[derive(Default)]
 pub struct Erb {
-    /// Contenu des balises : (début, fin, balise « <%= »).
+    /// Content of the tags: (start, end, "<%=" tag).
     pub tags: Vec<(usize, usize, bool)>,
     pub refs: Vec<VarRef>,
     pub error: Option<(usize, usize, String)>,
 }
 
 impl Erb {
-    /// Le curseur est-il dans du code Ruby ?
+    /// Is the cursor in Ruby code?
     pub fn in_code(&self, at: usize) -> bool {
         self.tags.iter().any(|t| t.0 <= at && at <= t.1)
     }
@@ -43,10 +43,10 @@ pub fn parse_erb(src: &str) -> Erb {
         }
         let kind = b.get(i + 2).copied();
         let from = i + 2 + usize::from(matches!(kind, Some(b'=') | Some(b'-') | Some(b'#')));
-        // ERB ferme la balise au premier « %> », même dans une chaîne.
+        // ERB closes the tag at the first "%>", even inside a string.
         let Some(end) = src[from..].find("%>").map(|p| from + p) else {
-            erb.error = Some((i, i + 2, "balise « <% » non refermée".into()));
-            // La fin reste complétable pendant la frappe.
+            erb.error = Some((i, i + 2, tr!("unclosed \"<%\" tag", "balise « <% » non refermée").into()));
+            // The end can still be completed while typing.
             erb.tags.push((from, src.len(), false));
             break;
         };
@@ -66,11 +66,11 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// Parcourt du code Ruby en sautant chaînes, commentaires et expressions régulières.
+/// Walks Ruby code, skipping strings, comments and regular expressions.
 fn scan(src: &str, from: usize, to: usize, out: &mut Vec<VarRef>, depth: usize) {
     let b = src.as_bytes();
     let mut i = from;
-    // Dernier octet significatif : distingue une division d'une expression régulière.
+    // Last significant byte: tells a division from a regular expression.
     let mut last = b'(';
     while i < to {
         let c = b[i];
@@ -103,7 +103,10 @@ fn scan(src: &str, from: usize, to: usize, out: &mut Vec<VarRef>, depth: usize) 
             }
             b's' if src[i..to].starts_with("scope") && (i == 0 || !ident(b[i - 1]) && b[i - 1] != b'.' && b[i - 1] != b'@') => {
                 let after = &src[i + 5..to];
-                let open = ["[", ".lookupvar(", ".lookupvar ", "['"].iter().find(|p| after.starts_with(**p)).map(|p| p.len().min(if after.starts_with('[') { 1 } else { p.len() }));
+                let open = ["[", ".lookupvar(", ".lookupvar ", "['"]
+                    .iter()
+                    .find(|p| after.starts_with(**p))
+                    .map(|p| p.len().min(if after.starts_with('[') { 1 } else { p.len() }));
                 if let Some(n) = open {
                     let q = i + 5 + n;
                     if q < to && matches!(b[q], b'\'' | b'"') {
@@ -128,7 +131,7 @@ fn scan(src: &str, from: usize, to: usize, out: &mut Vec<VarRef>, depth: usize) 
     }
 }
 
-/// Saute une chaîne et analyse ses « #{ ... } » ; renvoie la position du délimiteur final.
+/// Skips a string and analyses its "#{ ... }"; returns the position of the closing delimiter.
 fn string(src: &str, mut i: usize, to: usize, close: u8, interpolate: bool, out: &mut Vec<VarRef>, depth: usize) -> usize {
     let b = src.as_bytes();
     while i < to && b[i] != close {
@@ -161,7 +164,7 @@ fn string(src: &str, mut i: usize, to: usize, close: u8, interpolate: bool, out:
     i.min(to)
 }
 
-/// Programme Ruby équivalent au gabarit, avec la ligne d'origine de chaque ligne.
+/// Ruby program equivalent to the template, with the original line of each line.
 fn to_ruby(src: &str, erb: &Erb) -> (String, Vec<usize>) {
     let mut code = String::new();
     let mut lines = vec![0];
@@ -190,7 +193,7 @@ fn to_ruby(src: &str, erb: &Erb) -> (String, Vec<usize>) {
     }
     for (open, after, _, end) in chunks {
         let mut text = &src[pos..open];
-        // « <%- » retire l'indentation qui précède.
+        // "<%-" removes the indentation before it.
         if b.get(open + 2) == Some(&b'-') {
             text = text.trim_end_matches([' ', '\t']);
         }
@@ -204,7 +207,7 @@ fn to_ruby(src: &str, erb: &Erb) -> (String, Vec<usize>) {
                 let expr = &src[from..to];
                 push(&mut code, "print((", &mut line, true);
                 push(&mut code, expr, &mut line, true);
-                // Un commentaire final masquerait la parenthèse fermante.
+                // A final comment would hide the closing parenthesis.
                 if expr.lines().last().is_some_and(|l| l.contains('#')) {
                     push(&mut code, "\n", &mut line, false);
                 }
@@ -219,13 +222,13 @@ fn to_ruby(src: &str, erb: &Erb) -> (String, Vec<usize>) {
                 }
             }
             None => {
-                // Commentaire : seules ses lignes comptent.
+                // Comment: only its lines count.
                 let newlines = "\n".repeat(src[open..after].matches('\n').count());
                 push(&mut code, &newlines, &mut line, true);
             }
         }
         pos = after;
-        // « -%> » absorbe le saut de ligne qui suit.
+        // "-%>" swallows the newline after it.
         if src[..end].ends_with('-') && src[pos..].starts_with('\n') {
             pos += 1;
             push(&mut code, "\n", &mut line, true);
@@ -234,13 +237,13 @@ fn to_ruby(src: &str, erb: &Erb) -> (String, Vec<usize>) {
     (code, lines)
 }
 
-/// Erreurs de syntaxe Ruby du gabarit : (ligne à partir de 0, message).
+/// Ruby syntax errors of the template: (line from 0, message).
 pub fn ruby_check(src: &str, erb: &Erb) -> Vec<(usize, String)> {
     if erb.error.is_some() || src.len() > 500_000 {
         return Vec::new();
     }
     let (code, lines) = to_ruby(src, erb);
-    // Le code du projet n'est qu'analysé (« -c ») : ni bibliothèques ni options héritées.
+    // The code of the project is only checked ("-c"): no libraries, no inherited options.
     let child = Command::new("ruby")
         .args(["--disable=gems,rubyopt", "-c", "-"])
         .env_remove("RUBYOPT")
@@ -252,7 +255,7 @@ pub fn ruby_check(src: &str, erb: &Erb) -> Vec<(usize, String)> {
         .spawn();
     let Ok(mut child) = child else { return Vec::new() };
     if let Some(mut stdin) = child.stdin.take() {
-        // Une première ligne neutre empêche un « # encoding » ou « #! » du gabarit d'agir.
+        // A neutral first line keeps a "# encoding" or "#!" of the template from acting.
         let _ = stdin.write_all(b"nil\n");
         let _ = stdin.write_all(code.as_bytes());
     }

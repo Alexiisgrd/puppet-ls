@@ -1,3 +1,6 @@
+#[macro_use]
+extern crate puppet_analysis;
+
 use puppet_analysis::builtins;
 use puppet_analysis::check::{self, LintConfig};
 use serde_json::Value;
@@ -5,7 +8,25 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "puppet-lint-rs : linter et correcteur pour Puppet / OpenVox
+const HELP_EN: &str = "puppet-lint-rs: linter and fixer for Puppet / OpenVox
+
+  puppet-lint-rs [options] PATH...         .pp, .epp, .erb, Hiera YAML, metadata.json
+  puppet-lint-rs --fix [--write] PATH...   safe fixes (a diff without --write)
+
+Options:
+  --openvox 8|9          OpenVox version (default: 9); same as --target
+  --root DIR             project or modules to index (repeatable)
+  --format text|json     output
+  --errors-only          show only the errors
+  --NAME-check           turn an optional rule on
+  --no-NAME-check        turn a rule off
+  --stdin-filename F -   read the content of F on the standard input
+
+Exit code: 0 without errors, 1 with errors (or any finding in JSON),
+2 when the command is wrong.
+Messages are in French when LANG is French (PUPPET_LS_LANG=en|fr to choose).";
+
+const HELP_FR: &str = "puppet-lint-rs : linter et correcteur pour Puppet / OpenVox
 
   puppet-lint-rs [options] CHEMIN...       .pp, .epp, .erb, YAML Hiera, metadata.json
   puppet-lint-rs --fix [--write] CHEMIN... corrections sûres (diff sans --write)
@@ -20,7 +41,12 @@ Options :
   --stdin-filename F -   lit le contenu de F sur l'entrée standard
 
 Code de sortie : 0 sans erreur, 1 avec des erreurs (ou un signalement en JSON),
-2 si la commande est fausse.";
+2 si la commande est fausse.
+Messages en anglais si LANG n'est pas français (PUPPET_LS_LANG=en|fr pour choisir).";
+
+fn help() -> &'static str {
+    if puppet_analysis::i18n::french() { HELP_FR } else { HELP_EN }
+}
 
 #[derive(Default)]
 struct Args {
@@ -37,12 +63,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut out = Args::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = |what: &str| it.next().cloned().ok_or(format!("{a} attend {what}"));
+        let mut value = |what: &str| it.next().cloned().ok_or(trf!("{a} expects {what}", "{a} attend {what}"));
         match a.as_str() {
-            "--openvox" | "--target" => out.cfg.version = value("8 ou 9")?,
-            "--root" => out.cfg.roots.push(PathBuf::from(value("un dossier")?)),
-            "--format" => out.json = value("text ou json")? == "json",
-            "--stdin-filename" => out.stdin_name = Some(value("un nom de fichier")?),
+            "--openvox" | "--target" => out.cfg.version = value(tr!("8 or 9", "8 ou 9"))?,
+            "--root" => out.cfg.roots.push(PathBuf::from(value(tr!("a directory", "un dossier"))?)),
+            "--format" => out.json = value(tr!("text or json", "text ou json"))? == "json",
+            "--stdin-filename" => out.stdin_name = Some(value(tr!("a file name", "un nom de fichier"))?),
             "--errors-only" => out.errors_only = true,
             "--fix" => out.fix = true,
             "--write" => out.write = true,
@@ -52,7 +78,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             s if s.starts_with("--") && s.ends_with("-check") => {
                 out.cfg.disabled.remove(&s[2..s.len() - 6]);
             }
-            s if s.starts_with('-') && s != "-" => return Err(format!("option inconnue : {s}")),
+            s if s.starts_with('-') && s != "-" => return Err(trf!("unknown option: {s}", "option inconnue : {s}")),
             s => out.words.push(s.to_string()),
         }
     }
@@ -62,17 +88,17 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 fn stdin() -> Result<String, String> {
     let mut bytes = Vec::new();
     std::io::stdin().take(5_000_000).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    String::from_utf8(bytes).map_err(|_| "l'entrée standard n'est pas en UTF-8".into())
+    String::from_utf8(bytes).map_err(|_| tr!("the standard input is not UTF-8", "l'entrée standard n'est pas en UTF-8").into())
 }
 
-/// Entrées d'une commande : des chemins, ou « - » nommé par --stdin-filename.
+/// Inputs of a command: paths, or "-" named by --stdin-filename.
 fn inputs(a: &Args) -> Result<(Vec<PathBuf>, Option<String>), String> {
     if a.words.iter().any(|w| w == "-") {
         let name = a.stdin_name.clone().unwrap_or_else(|| "stdin.pp".into());
         return Ok((vec![PathBuf::from(name)], Some(stdin()?)));
     }
     if a.words.is_empty() {
-        return Err("aucun fichier à analyser".into());
+        return Err(tr!("no file to check", "aucun fichier à analyser").into());
     }
     Ok((a.words.iter().map(PathBuf::from).collect(), None))
 }
@@ -95,19 +121,27 @@ fn run_lint(a: Args) -> Result<ExitCode, String> {
     for d in &report {
         println!("{}:{}:{}: {}: [{}] {}", s(&d["file"]), d["line"], d["column"], s(&d["severity"]), s(&d["code"]), s(&d["message"]));
     }
-    eprintln!("{files} fichier(s), {} signalement(s) dont {errors} erreur(s) (OpenVox {})", report.len(), builtins::load(&cfg.version).version);
+    let total = report.len();
+    let version = builtins::load(&cfg.version).version;
+    eprintln!(
+        "{}",
+        trf!(
+            "{files} file(s), {total} finding(s), {errors} error(s) (OpenVox {version})",
+            "{files} fichier(s), {total} signalement(s) dont {errors} erreur(s) (OpenVox {version})"
+        )
+    );
     Ok(ExitCode::from(u8::from(errors > 0)))
 }
 
 fn run_fix(mut a: Args) -> Result<ExitCode, String> {
     let (paths, text) = inputs(&a)?;
-    // Depuis un éditeur, le dossier courant est quelconque : seul le projet du fichier compte.
+    // From an editor, the current directory is anything: only the project of the file counts.
     if text.is_none() {
         a.cfg.roots.push(std::env::current_dir().map_err(|e| e.to_string())?);
     }
     let index = check::index_for(&paths, &a.cfg);
     if let Some(text) = text {
-        // Pour les éditeurs : le texte corrigé sort sur la sortie standard.
+        // For editors: the fixed text goes to the standard output.
         let (_, new, _) = check::fix_path(&paths[0], Some(&text), &a.cfg, &index, false)?;
         print!("{new}");
         return Ok(ExitCode::SUCCESS);
@@ -124,7 +158,11 @@ fn run_fix(mut a: Args) -> Result<ExitCode, String> {
         }
         total += n;
     }
-    eprintln!("{total} correction(s) {}", if a.write { "appliquée(s)" } else { "possible(s) ; --write pour les appliquer" });
+    if a.write {
+        eprintln!("{}", trf!("{total} fix(es) applied", "{total} correction(s) appliquée(s)"));
+    } else {
+        eprintln!("{}", trf!("{total} possible fix(es); --write applies them", "{total} correction(s) possible(s) ; --write pour les appliquer"));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -136,13 +174,13 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("--help" | "-h") | None => {
-            println!("{HELP}");
+            println!("{}", help());
             Ok(ExitCode::SUCCESS)
         }
         _ => parse_args(&args).and_then(|a| if a.fix { run_fix(a) } else { run_lint(a) }),
     };
     result.unwrap_or_else(|e| {
-        eprintln!("puppet-lint-rs : {e}");
+        eprintln!("puppet-lint-rs: {e}");
         ExitCode::from(2)
     })
 }

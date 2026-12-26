@@ -1,35 +1,116 @@
-//! Analyse sémantique : validations du compilateur, portées, noms et types.
+//! Semantic analysis: checks of the compiler, scopes, names and types.
 
 use crate::epp::parse_epp;
 use crate::index::Index;
 use crate::lint::{Options, Out, Severity};
-use crate::parser::{children, DefKind, NBody, NParam, Node, Parsed, ResKind, K};
-use crate::types::{accepts, accepts_text, literal, Val};
-use std::collections::{HashMap, HashSet};
+use crate::parser::{DefKind, K, NBody, NParam, Node, Parsed, ResKind, children};
+use crate::types::{Val, accepts, accepts_text, literal};
 use Severity::{Error, Hint, Warning};
+use std::collections::{HashMap, HashSet};
 
-/// Variables toujours définies.
+/// Variables always defined.
 const SYSTEM: &[&str] = &[
-    "facts", "trusted", "server_facts", "title", "name", "module_name", "caller_module_name", "environment",
-    "settings", "clientcert", "clientversion", "clientnoop", "servername", "serverip", "serverversion",
+    "facts",
+    "trusted",
+    "server_facts",
+    "title",
+    "name",
+    "module_name",
+    "caller_module_name",
+    "environment",
+    "settings",
+    "clientcert",
+    "clientversion",
+    "clientnoop",
+    "servername",
+    "serverip",
+    "serverversion",
 ];
-/// Types fournis par les modules livrés avec l'agent : leurs attributs ne sont pas vérifiés.
+/// Types given by the modules shipped with the agent: their attributes are not checked.
 const AGENT_TYPES: &[&str] = &[
-    "augeas", "cron", "host", "k5login", "mailalias", "maillist", "mount", "scheduled_task", "selboolean",
-    "selmodule", "ssh_authorized_key", "sshkey", "yumrepo", "zfs", "zpool", "zone", "zoneinfo", "router",
-    "interface", "vlan", "macauthorization", "mcx", "computer",
+    "augeas",
+    "cron",
+    "host",
+    "k5login",
+    "mailalias",
+    "maillist",
+    "mount",
+    "scheduled_task",
+    "selboolean",
+    "selmodule",
+    "ssh_authorized_key",
+    "sshkey",
+    "yumrepo",
+    "zfs",
+    "zpool",
+    "zone",
+    "zoneinfo",
+    "router",
+    "interface",
+    "vlan",
+    "macauthorization",
+    "mcx",
+    "computer",
 ];
-/// Fonctions à un nombre fixe d'arguments (min, max).
+/// Functions with a fixed number of arguments (min, max).
 const ARITY: &[(&str, usize, usize)] = &[
-    ("abs", 1, 1), ("camelcase", 1, 1), ("capitalize", 1, 1), ("ceiling", 1, 1), ("chomp", 1, 1),
-    ("chop", 1, 1), ("downcase", 1, 1), ("empty", 1, 1), ("floor", 1, 1), ("keys", 1, 1), ("lstrip", 1, 1),
-    ("round", 1, 1), ("rstrip", 1, 1), ("size", 1, 1), ("length", 1, 1), ("strip", 1, 1), ("upcase", 1, 1),
-    ("values", 1, 1), ("split", 2, 2), ("join", 1, 2), ("versioncmp", 2, 3), ("unwrap", 1, 1),
+    ("abs", 1, 1),
+    ("camelcase", 1, 1),
+    ("capitalize", 1, 1),
+    ("ceiling", 1, 1),
+    ("chomp", 1, 1),
+    ("chop", 1, 1),
+    ("downcase", 1, 1),
+    ("empty", 1, 1),
+    ("floor", 1, 1),
+    ("keys", 1, 1),
+    ("lstrip", 1, 1),
+    ("round", 1, 1),
+    ("rstrip", 1, 1),
+    ("size", 1, 1),
+    ("length", 1, 1),
+    ("strip", 1, 1),
+    ("upcase", 1, 1),
+    ("values", 1, 1),
+    ("split", 2, 2),
+    ("join", 1, 2),
+    ("versioncmp", 2, 3),
+    ("unwrap", 1, 1),
 ];
 const RESERVED_NAMES: &[&str] = &[
-    "main", "settings", "class", "define", "node", "function", "type", "application", "consumes", "produces",
-    "site", "default", "undef", "true", "false", "and", "or", "in", "if", "case", "else", "elsif", "unless",
-    "inherits", "regexp", "string", "integer", "float", "boolean", "array", "hash", "any", "resource",
+    "main",
+    "settings",
+    "class",
+    "define",
+    "node",
+    "function",
+    "type",
+    "application",
+    "consumes",
+    "produces",
+    "site",
+    "default",
+    "undef",
+    "true",
+    "false",
+    "and",
+    "or",
+    "in",
+    "if",
+    "case",
+    "else",
+    "elsif",
+    "unless",
+    "inherits",
+    "regexp",
+    "string",
+    "integer",
+    "float",
+    "boolean",
+    "array",
+    "hash",
+    "any",
+    "resource",
 ];
 
 struct Scope {
@@ -42,19 +123,19 @@ struct Sem<'a, 'b> {
     o: &'a Options<'b>,
     out: &'a mut Out,
     scopes: Vec<Scope>,
-    /// Ressources déclarées, une table par branche conditionnelle.
+    /// Declared resources, one table per conditional branch.
     declared: Vec<HashSet<(String, String)>>,
     included: HashSet<String>,
-    /// Vrai si les symboles absents sont réellement absents.
+    /// True when missing symbols are really missing.
     complete: bool,
-    /// Classes définies dans ce fichier.
+    /// Classes defined in this file.
     local_classes: HashSet<String>,
-    /// Toutes les ressources d'un manifeste autonome, sinon None.
+    /// All the resources of a standalone manifest, else None.
     catalog: Option<HashSet<(String, String)>>,
-    /// Classes de ce fichier : paramètres sans valeur par défaut.
+    /// Classes of this file: parameters without a default value.
     required: HashMap<String, Vec<String>>,
     reads: HashSet<String>,
-    /// Dans une branche protégée par defined().
+    /// In a branch guarded by defined().
     guarded: usize,
     defined: HashSet<(bool, String)>,
 }
@@ -131,7 +212,7 @@ fn uses_defined(n: &Node) -> bool {
     found
 }
 
-/// La classe (ou une classe parente) définit-elle la variable ? None si inconnu.
+/// Does the class (or a parent class) define the variable? None when unknown.
 pub fn class_var(index: &Index, class: &str, var: &str, depth: usize) -> Option<bool> {
     let sym = index.find(class, &[DefKind::Class, DefKind::Define])?;
     if sym.params.iter().any(|p| p.name == var) {
@@ -151,7 +232,7 @@ pub fn class_var(index: &Index, class: &str, var: &str, depth: usize) -> Option<
     }
 }
 
-/// Variables affectées directement dans une portée (les « if » n'en créent pas).
+/// Variables assigned directly in a scope ("if" does not create one).
 fn assigned<'n>(nodes: &'n [Node], top: bool, out: &mut Vec<(String, &'n Node, bool)>) {
     for n in nodes {
         match &n.k {
@@ -183,7 +264,7 @@ impl Sem<'_, '_> {
         let mut vars = HashMap::new();
         for (name, value, top) in list {
             let v = if top && !vars.contains_key(&name) { literal(value) } else { Val::Unknown };
-            // Un nom nu (« $x = foo ») reste une chaîne ; les appels restent inconnus.
+            // A bare name ("$x = foo") stays a string; calls stay unknown.
             vars.insert(name, v);
         }
         Scope { kind, class, vars }
@@ -193,7 +274,7 @@ impl Sem<'_, '_> {
         self.out.push(code, Error, n.s, n.e, msg);
     }
 
-    /// Symbole absent : erreur si le modulepath est complet, sinon simple suggestion.
+    /// Missing symbol: an error when the modulepath is complete, else a mere suggestion.
     fn unknown(&mut self, code: &'static str, s: usize, e: usize, msg: String) {
         if self.guarded > 0 {
             return;
@@ -227,9 +308,13 @@ impl Sem<'_, '_> {
             let here = self.scopes.iter().any(|s| s.class.as_deref() == Some(class));
             let at_top = self.scopes.len() == 1;
             if at_top && self.local_classes.contains(class) && !self.included.contains(class) {
-                self.err("unknown-variable", n, format!("${name} : la classe {class} n'est pas encore évaluée ici"));
+                self.err(
+                    "unknown-variable",
+                    n,
+                    trf!("${name}: class {class} is not evaluated yet here", "${name} : la classe {class} n'est pas encore évaluée ici"),
+                );
             } else if !here && class_var(self.o.index, class, var, 0) == Some(false) {
-                self.err("unknown-variable", n, format!("La classe {class} ne définit pas ${var}"));
+                self.err("unknown-variable", n, trf!("Class {class} does not define ${var}", "La classe {class} ne définit pas ${var}"));
             }
             return;
         }
@@ -239,7 +324,7 @@ impl Sem<'_, '_> {
         if crate::builtins::LEGACY_FACTS.iter().any(|f| f.0 == bare) {
             return;
         }
-        // Les variables d'une classe parente sont visibles.
+        // The variables of a parent class are visible.
         let parent = self.scopes.iter().rev().find_map(|s| s.class.clone());
         if let Some(parent) = parent.and_then(|c| self.o.index.find(&c, &[DefKind::Class]).and_then(|s| s.inherits.clone())) {
             if class_var(self.o.index, &parent, bare, 0) != Some(false) {
@@ -248,10 +333,10 @@ impl Sem<'_, '_> {
         }
         let local_scope = self.scopes.iter().any(|s| matches!(s.kind, Some(DefKind::Class | DefKind::Define)));
         if local_scope {
-            // Elle peut venir d'un node ou du top scope d'un autre fichier.
-            self.out.push("variable_scope", Warning, n.s, n.e, format!("${bare} n'est pas locale : la qualifier"));
+            // It may come from a node or from the top scope of another file.
+            self.out.push("variable_scope", Warning, n.s, n.e, trf!("${bare} is not local: qualify it", "${bare} n'est pas locale : la qualifier"));
         } else {
-            self.err("unknown-variable", n, format!("Variable inconnue : ${bare}"));
+            self.err("unknown-variable", n, trf!("Unknown variable: ${bare}", "Variable inconnue : ${bare}"));
         }
     }
 
@@ -291,7 +376,7 @@ impl Sem<'_, '_> {
                     scope.vars.insert(p.name.clone(), Val::Unknown);
                 }
                 self.scopes.push(scope);
-                // Une lambda peut s'exécuter plusieurs fois : ses ressources ont des titres variables.
+                // A lambda may run several times: its resources have variable titles.
                 self.branch(|s| s.walk_all(body));
                 self.scopes.pop();
             }
@@ -324,11 +409,17 @@ impl Sem<'_, '_> {
                 self.walk_all(items);
                 if let K::Var(v) = &base.k {
                     if self.lookup(v) == Some(Val::Undef) {
-                        self.err("evaluation-error", n, format!("${v} vaut undef : impossible de l'indexer"));
+                        self.err("evaluation-error", n, trf!("${v} is undef: it cannot be indexed", "${v} vaut undef : impossible de l'indexer"));
                     }
                     if v == "facts" && items.first().map(literal) == Some(Val::Str("pe_serverversion".into())) {
                         let severity = if self.o.builtins.version.starts_with('8') { Hint } else { Warning };
-                        self.out.push("removed-fact", severity, n.s, n.e, "Le fact pe_serverversion a disparu dans OpenVox 9");
+                        self.out.push(
+                            "removed-fact",
+                            severity,
+                            n.s,
+                            n.e,
+                            tr!("The pe_serverversion fact is gone in OpenVox 9", "Le fact pe_serverversion a disparu dans OpenVox 9"),
+                        );
                     }
                 }
             }
@@ -337,7 +428,11 @@ impl Sem<'_, '_> {
                 self.walk(b);
                 for side in [a, b] {
                     if matches!(literal(side), Val::Int(_) | Val::Float(_) | Val::Bool(_)) {
-                        self.err("illegal-relationship", side, "Une relation relie des ressources, pas des valeurs");
+                        self.err(
+                            "illegal-relationship",
+                            side,
+                            tr!("A relationship links resources, not values", "Une relation relie des ressources, pas des valeurs"),
+                        );
                     }
                 }
             }
@@ -363,7 +458,7 @@ impl Sem<'_, '_> {
             }
             K::Resource { ty, kind, virt, bodies } => self.resource(n, ty, *kind, *virt, bodies),
             K::Collector(_, query, attrs) => {
-                // Dans une requête, les noms nus sont des attributs.
+                // In a query, bare names are attributes.
                 if let Some(q) = query {
                     self.walk(q);
                 }
@@ -387,11 +482,19 @@ impl Sem<'_, '_> {
         };
         let (l, r) = (value(self, a), value(self, b));
         if l == Val::Sensitive || r == Val::Sensitive {
-            self.err("evaluation-error", n, "Opération impossible sur une valeur Sensitive (utiliser unwrap)");
+            self.err(
+                "evaluation-error",
+                n,
+                tr!("Operation not possible on a Sensitive value (use unwrap)", "Opération impossible sur une valeur Sensitive (utiliser unwrap)"),
+            );
         } else if matches!(l, Val::Str(_) | Val::Bool(_)) || matches!(l, Val::Int(_) | Val::Float(_)) && matches!(r, Val::Str(_) | Val::Bool(_)) {
-            self.err("type-mismatch", n, format!("« {op} » attend des nombres : pas de conversion automatique"));
+            self.err(
+                "type-mismatch",
+                n,
+                trf!("\"{op}\" expects numbers: no automatic conversion", "« {op} » attend des nombres : pas de conversion automatique"),
+            );
         } else if matches!(op, "/" | "%") && r == Val::Int(0) {
-            self.err("evaluation-error", n, "Division par zéro");
+            self.err("evaluation-error", n, tr!("Division by zero", "Division par zéro"));
         }
     }
 
@@ -400,19 +503,23 @@ impl Sem<'_, '_> {
         let (kind, name_s) = (*kind, *name_s);
         let at = Node { s: name_s, e: name_s + name.len(), k: K::Error };
         if kind == DefKind::Plan && !self.o.path.is_some_and(|p| p.components().any(|c| c.as_os_str() == "plans")) {
-            self.err("syntax", &at, "« plan » n'est autorisé que dans un dossier plans/");
+            self.err("syntax", &at, tr!("\"plan\" is only allowed in a plans/ directory", "« plan » n'est autorisé que dans un dossier plans/"));
         }
         if matches!(kind, DefKind::Class | DefKind::Define) {
             if name.chars().any(|c| c.is_ascii_uppercase()) {
-                self.err("names_containing_uppercase", &at, format!("Majuscule interdite dans le nom : {name}"));
+                self.err(
+                    "names_containing_uppercase",
+                    &at,
+                    trf!("Uppercase letter not allowed in the name: {name}", "Majuscule interdite dans le nom : {name}"),
+                );
             } else if name.split("::").any(|s| s.starts_with(|c: char| !c.is_ascii_lowercase())) {
-                self.err("illegal-name", &at, format!("Nom illégal : {name} (minuscules uniquement)"));
+                self.err("illegal-name", &at, trf!("Illegal name: {name} (lowercase only)", "Nom illégal : {name} (minuscules uniquement)"));
             }
             if name.contains('-') {
-                self.err("names_containing_dash", &at, "Les tirets sont interdits dans les noms");
+                self.err("names_containing_dash", &at, tr!("Dashes are not allowed in names", "Les tirets sont interdits dans les noms"));
             }
             if RESERVED_NAMES.contains(&name.as_str()) {
-                self.err("reserved-name", &at, format!("« {name} » est un nom réservé"));
+                self.err("reserved-name", &at, trf!("\"{name}\" is a reserved name", "« {name} » est un nom réservé"));
             }
         }
         let space: &[DefKind] = match kind {
@@ -423,39 +530,54 @@ impl Sem<'_, '_> {
         };
         let twice = !self.defined.insert((space[0] == DefKind::Class, name.to_lowercase()));
         if twice || self.o.index.duplicate(name, space, self.o.path) {
-            self.err("duplicate-definition", &at, format!("{name} est déjà défini ailleurs"));
+            self.err("duplicate-definition", &at, trf!("{name} is already defined elsewhere", "{name} est déjà défini ailleurs"));
         }
         let outer_bad = self.declared.len() > 1;
         let inside_define = self.scopes.iter().any(|s| matches!(s.kind, Some(DefKind::Define | DefKind::Function)));
         if outer_bad || inside_define {
-            self.err("illegal-definition", &at, "Une définition ne peut pas se trouver dans une condition ni dans un define");
+            self.err(
+                "illegal-definition",
+                &at,
+                tr!("A definition cannot be inside a condition or a define", "Une définition ne peut pas se trouver dans une condition ni dans un define"),
+            );
         }
         if matches!(kind, DefKind::Class | DefKind::Define) {
-            // La dernière instruction d'un corps de classe doit produire un effet.
+            // The last statement of a class body must have an effect.
             if let Some(last) = body.last() {
                 if matches!(last.k, K::Var(_) | K::Num(_) | K::Str { .. } | K::Array(_) | K::Hash(_)) {
-                    self.err("syntax", last, "Une classe ou un define ne peut pas se terminer par une valeur");
+                    self.err(
+                        "syntax",
+                        last,
+                        tr!("A class or define cannot end with a value", "Une classe ou un define ne peut pas se terminer par une valeur"),
+                    );
                 }
                 if matches!(&last.k, K::Case(_, items) if items.iter().all(|i| i.1.is_empty())) {
-                    self.err("syntax", last, "« case » vide");
+                    self.err("syntax", last, tr!("Empty \"case\"", "« case » vide"));
                 }
             }
         }
 
-        // Portée : les variables de premier niveau restent visibles.
+        // Scope: top-level variables stay visible.
         let class = matches!(kind, DefKind::Class).then(|| name.clone());
         let mut scope = self.scope(Some(kind), class, body);
         let mut seen = HashSet::new();
         for p in params {
             let pn = Node { s: p.s, e: p.s + p.name.len() + 1, k: K::Error };
             if !seen.insert(&p.name) {
-                self.err("duplicate_params", &pn, format!("Paramètre ${} déclaré deux fois", p.name));
+                self.err("duplicate_params", &pn, trf!("Parameter ${} declared twice", "Paramètre ${} déclaré deux fois", p.name));
             }
             if matches!(kind, DefKind::Class | DefKind::Define) && matches!(p.name.as_str(), "title" | "name") {
-                self.err("reserved-name", &pn, format!("${} est réservé", p.name));
+                self.err("reserved-name", &pn, trf!("${} is reserved", "${} est réservé", p.name));
             }
             if p.rest && kind != DefKind::Function {
-                self.err("illegal-definition", &pn, "Un paramètre variadique n'est permis que dans une fonction ou une lambda");
+                self.err(
+                    "illegal-definition",
+                    &pn,
+                    tr!(
+                        "A variadic parameter is only allowed in a function or a lambda",
+                        "Un paramètre variadique n'est permis que dans une fonction ou une lambda"
+                    ),
+                );
             }
             scope.vars.insert(p.name.clone(), Val::Unknown);
         }
@@ -474,7 +596,11 @@ impl Sem<'_, '_> {
         self.reads.extend(reads);
         if let (Some(ty), Some(last)) = (returns, body.last()) {
             if !accepts(ty, &literal(last), self.o.index, 0) && !matches!(last.k, K::Name(_)) {
-                self.err("type-mismatch", last, "La valeur retournée ne respecte pas le type annoncé");
+                self.err(
+                    "type-mismatch",
+                    last,
+                    tr!("The returned value does not match the declared type", "La valeur retournée ne respecte pas le type annoncé"),
+                );
             }
         }
         self.scopes.truncate(1);
@@ -487,16 +613,20 @@ impl Sem<'_, '_> {
             self.walk(d);
             if let Some(ty) = &p.ty {
                 let v = literal(d);
-                // « Type $x = undef » est courant avec les données Hiera.
+                // "Type $x = undef" is common with Hiera data.
                 if v != Val::Undef && !matches!(d.k, K::Name(_) if v != Val::Bool(true) && v != Val::Bool(false)) && !accepts(ty, &v, self.o.index, 0) {
-                    self.err("type-mismatch", d, format!("La valeur par défaut de ${} ne respecte pas son type", p.name));
+                    self.err(
+                        "type-mismatch",
+                        d,
+                        trf!("The default value of ${} does not match its type", "La valeur par défaut de ${} ne respecte pas son type", p.name),
+                    );
                 }
             }
         }
     }
 
     fn unused(&mut self, params: &[NParam], body: &[Node], kind: DefKind) {
-        // Un gabarit ERB lit les variables avec « @nom », invisible ici.
+        // An ERB template reads the variables with "@name", which cannot be seen here.
         fn erb(n: &Node) -> bool {
             if matches!(&n.k, K::Call { name, .. } if matches!(&name.k, K::Name(f) if f == "template" || f == "inline_template")) {
                 return true;
@@ -512,8 +642,14 @@ impl Sem<'_, '_> {
         assigned(body, true, &mut list);
         for (name, value, _) in list {
             if !self.reads.contains(&name) && !params.iter().any(|p| p.name == name) {
-                // Position de l'affectation : juste avant la valeur.
-                self.out.push("unused-variable", Hint, value.s, value.e, format!("${name} n'est jamais lue dans ce fichier"));
+                // Position of the assignment: right before the value.
+                self.out.push(
+                    "unused-variable",
+                    Hint,
+                    value.s,
+                    value.e,
+                    trf!("${name} is never read in this file", "${name} n'est jamais lue dans ce fichier"),
+                );
             }
         }
     }
@@ -521,11 +657,11 @@ impl Sem<'_, '_> {
     fn known_class(&mut self, name: &str, s: usize, e: usize) {
         let name = name.trim_start_matches("::");
         if !name.is_empty() && self.o.index.find(name, &[DefKind::Class]).is_none() && !self.local_classes.contains(name) {
-            self.unknown("unknown-class", s, e, format!("Classe introuvable : {name}"));
+            self.unknown("unknown-class", s, e, trf!("Class not found: {name}", "Classe introuvable : {name}"));
         }
     }
 
-    /// Paramètres qu'il faudrait fournir : ni valeur par défaut, ni clé Hiera.
+    /// Parameters that should be given: no default value, no Hiera key.
     fn missing(&self, class: &str, given: &[&str]) -> Vec<String> {
         let required: Vec<String> = match self.required.get(class) {
             Some(r) => r.clone(),
@@ -544,7 +680,8 @@ impl Sem<'_, '_> {
     fn require_params(&mut self, class: &str, given: &[&str], at: &Node) {
         let missing = self.missing(class, given);
         if !missing.is_empty() {
-            let msg = format!("Paramètre(s) requis sans valeur ni donnée Hiera : {}", missing.join(", "));
+            let msg =
+                trf!("Required parameter(s) without a value or Hiera data: {}", "Paramètre(s) requis sans valeur ni donnée Hiera : {}", missing.join(", "));
             self.unknown("missing-required-parameter", at.s, at.e, msg);
         }
     }
@@ -569,7 +706,16 @@ impl Sem<'_, '_> {
             "include" | "require" | "contain" => args.iter().for_each(|a| self.include(a)),
             "regsubst" if args.len() > 4 => {
                 let severity = if self.o.builtins.version.starts_with('8') { Hint } else { Error };
-                self.out.push("regsubst-encoding", severity, n.s, n.e, "Le 5e argument de regsubst (encodage) n'existe plus dans OpenVox 9");
+                self.out.push(
+                    "regsubst-encoding",
+                    severity,
+                    n.s,
+                    n.e,
+                    tr!(
+                        "The 5th argument of regsubst (encoding) no longer exists in OpenVox 9",
+                        "Le 5e argument de regsubst (encodage) n'existe plus dans OpenVox 9"
+                    ),
+                );
             }
             "epp" => self.epp(n, args),
             "file" | "template" => {
@@ -585,7 +731,7 @@ impl Sem<'_, '_> {
         let user = self.o.index.find(f, &[DefKind::Function]);
         if user.is_none() && !self.o.builtins.functions.contains_key(f) {
             if !matches!(f, "include" | "require" | "contain") {
-                self.unknown("unknown-function", at.s, at.e, format!("Fonction inconnue : {f}()"));
+                self.unknown("unknown-function", at.s, at.e, trf!("Unknown function: {f}()", "Fonction inconnue : {f}()"));
             }
             return;
         }
@@ -605,13 +751,13 @@ impl Sem<'_, '_> {
                     })
             };
             if !sym.sigs.is_empty() && !sym.sigs.iter().any(fits) {
-                self.err("argument-mismatch", n, format!("Arguments incompatibles avec la signature de {f}()"));
+                self.err("argument-mismatch", n, trf!("Arguments do not match the signature of {f}()", "Arguments incompatibles avec la signature de {f}()"));
             }
         } else if let Some((_, min, max)) = ARITY.iter().find(|a| a.0 == f) {
             let _ = receiver;
             if !block && (args.len() < *min || args.len() > *max) {
-                let expected = if min == max { min.to_string() } else { format!("de {min} à {max}") };
-                self.err("argument-mismatch", n, format!("{f}() attend {expected} argument(s)"));
+                let expected = if min == max { min.to_string() } else { trf!("{min} to {max}", "de {min} à {max}") };
+                self.err("argument-mismatch", n, trf!("{f}() expects {expected} argument(s)", "{f}() attend {expected} argument(s)"));
             }
         }
     }
@@ -621,7 +767,7 @@ impl Sem<'_, '_> {
         if path.is_file() {
             Some(path)
         } else {
-            self.err("missing-file", at, format!("Fichier introuvable : {spec}"));
+            self.err("missing-file", at, trf!("File not found: {spec}", "Fichier introuvable : {spec}"));
             None
         }
     }
@@ -639,10 +785,13 @@ impl Sem<'_, '_> {
         let given: Vec<(String, &Node)> = match args.get(1).map(|a| &a.k) {
             None => Vec::new(),
             Some(K::Hash(pairs)) => {
-                let keys: Vec<_> = pairs.iter().filter_map(|(k, v)| match literal(k) {
-                    Val::Str(s) => Some((s, v)),
-                    _ => None,
-                }).collect();
+                let keys: Vec<_> = pairs
+                    .iter()
+                    .filter_map(|(k, v)| match literal(k) {
+                        Val::Str(s) => Some((s, v)),
+                        _ => None,
+                    })
+                    .collect();
                 if keys.len() != pairs.len() {
                     return;
                 }
@@ -653,18 +802,22 @@ impl Sem<'_, '_> {
         let at = args.get(1).unwrap_or(n);
         for (key, value) in &given {
             match params.iter().find(|p| p.name == *key) {
-                None => self.err("epp-unknown-parameter", at, format!("Le gabarit n'a pas de paramètre ${key}")),
+                None => self.err("epp-unknown-parameter", at, trf!("The template has no parameter ${key}", "Le gabarit n'a pas de paramètre ${key}")),
                 Some(p) => {
                     let v = if matches!(value.k, K::Name(_)) { Val::Unknown } else { literal(value) };
                     if p.ty.as_ref().is_some_and(|ty| !accepts(ty, &v, self.o.index, 0)) {
-                        self.err("type-mismatch", value, format!("Type incorrect pour le paramètre ${key} du gabarit"));
+                        self.err(
+                            "type-mismatch",
+                            value,
+                            trf!("Wrong type for the parameter ${key} of the template", "Type incorrect pour le paramètre ${key} du gabarit"),
+                        );
                     }
                 }
             }
         }
         for p in &params {
             if p.default.is_none() && !given.iter().any(|g| g.0 == p.name) {
-                self.err("epp-missing-parameter", n, format!("Paramètre ${} requis par le gabarit", p.name));
+                self.err("epp-missing-parameter", n, trf!("Parameter ${} required by the template", "Paramètre ${} requis par le gabarit", p.name));
             }
         }
     }
@@ -693,7 +846,7 @@ impl Sem<'_, '_> {
         let define = if builtin.is_none() && name != "class" { index.find(&name, &[DefKind::Define]) } else { None };
         let local = self.o.path.is_none() && define.is_none();
         if name != "class" && builtin.is_none() && define.is_none() && !AGENT_TYPES.contains(&name.as_str()) && kind == ResKind::Normal && !local {
-            self.unknown("unknown-resource-type", ty.s, ty.e, format!("Type de ressource inconnu : {name}"));
+            self.unknown("unknown-resource-type", ty.s, ty.e, trf!("Unknown resource type: {name}", "Type de ressource inconnu : {name}"));
         }
         for b in bodies {
             let titles: Vec<&Node> = match b.title.as_ref().map(|t| (&t.k, t)) {
@@ -701,7 +854,7 @@ impl Sem<'_, '_> {
                 Some((_, t)) => vec![t],
                 None => vec![],
             };
-            // Paramètres typés d'une classe, d'un define ou d'un type natif.
+            // Typed parameters of a class, define or native type.
             let class = if name == "class" {
                 match titles.first().map(|t| literal(t)) {
                     Some(Val::Str(c)) => {
@@ -709,7 +862,7 @@ impl Sem<'_, '_> {
                         self.known_class(&c, t.s, t.e);
                         let c = c.trim_start_matches("::").to_string();
                         if self.included.contains(&c) || !self.declared.iter().all(|d| !d.contains(&("class".into(), c.clone()))) {
-                            self.err("duplicate-declaration", t, format!("La classe {c} est déjà déclarée"));
+                            self.err("duplicate-declaration", t, trf!("Class {c} is already declared", "La classe {c} est déjà déclarée"));
                         }
                         self.declared.last_mut().unwrap().insert(("class".into(), c.clone()));
                         if !b.attrs.iter().any(|a| a.name == "*") && kind == ResKind::Normal {
@@ -731,7 +884,7 @@ impl Sem<'_, '_> {
                     let v = if matches!(a.value.k, K::Name(_)) && !sym.native { Val::Unknown } else { literal(&a.value) };
                     if v != Val::Undef && !accepts_text(t, &v, index) {
                         let code = if t.starts_with("Values[") { "invalid-value" } else { "type-mismatch" };
-                        self.err(code, &a.value, format!("Valeur incompatible avec « {} » : {t}", a.name));
+                        self.err(code, &a.value, trf!("Value does not match \"{}\": {t}", "Valeur incompatible avec « {} » : {t}", a.name));
                     }
                 }
             }
@@ -746,13 +899,13 @@ impl Sem<'_, '_> {
                     if let Val::Str(u) = literal(&a.value) {
                         if let Some(spec) = u.strip_prefix("puppet:///modules/") {
                             if index.module_file(spec, "files").is_some_and(|p| !p.exists()) {
-                                self.err("missing-file", &a.value, format!("Fichier introuvable : {u}"));
+                                self.err("missing-file", &a.value, trf!("File not found: {u}", "Fichier introuvable : {u}"));
                             }
                         }
                     }
                 }
             }
-            // Doublons : titre et, pour les types isomorphes, namevar.
+            // Duplicates: the title and, for isomorphic types, the namevar.
             for t in titles {
                 let Val::Str(title) = literal(t) else { continue };
                 if matches!(t.k, K::Name(ref x) if x == "default") {
@@ -774,7 +927,7 @@ impl Sem<'_, '_> {
                     ids.push((name.clone(), format!("\u{0}{title}")));
                 }
                 if ids.iter().any(|id| self.declared.iter().any(|d| d.contains(id))) {
-                    self.err("duplicate-declaration", t, format!("{name} '{title}' est déjà déclarée"));
+                    self.err("duplicate-declaration", t, trf!("{name} '{title}' is already declared", "{name} '{title}' est déjà déclarée"));
                 }
                 self.declared.last_mut().unwrap().extend(ids);
             }
@@ -793,7 +946,7 @@ impl Sem<'_, '_> {
                 }
                 let missing: Vec<&Node> = items.iter().filter(|i| matches!(literal(i), Val::Str(x) if !catalog.contains(&(ty.clone(), x.clone())))).collect();
                 for i in missing {
-                    self.err("unknown-reference", i, format!("{t}[...] ne désigne aucune ressource déclarée"));
+                    self.err("unknown-reference", i, trf!("{t}[...] is not a declared resource", "{t}[...] ne désigne aucune ressource déclarée"));
                 }
             }
             _ => {}

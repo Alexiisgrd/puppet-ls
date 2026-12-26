@@ -1,20 +1,20 @@
-//! Résolution des noms pour aller à la définition, lister les références et
-//! renommer : chaque fichier produit la liste de ses « occurrences ».
+//! Name resolution to go to the definition, list the references and rename:
+//! each file gives the list of its "occurrences".
 
 use crate::builtins::Builtins;
 use crate::epp::parse_epp;
 use crate::index::Index;
-use crate::parser::{children, parse, DefKind, NParam, Node, ResKind, K};
+use crate::parser::{DefKind, K, NParam, Node, ResKind, children, parse};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
-    /// Paramètre ou variable d'une classe ou d'un define.
+    /// Parameter or variable of a class or define.
     Member(String, String),
-    /// Variable propre à un fichier : (fichier, début de la portée, nom).
+    /// Variable of a single file: (file, start of the scope, name).
     Local(PathBuf, usize, String),
-    /// Classe ou define.
+    /// Class or define.
     Class(String),
     Function(String),
     TypeAlias(String),
@@ -31,11 +31,24 @@ pub struct Occ {
 }
 
 const SYSTEM: &[&str] = &[
-    "facts", "trusted", "server_facts", "title", "name", "module_name", "caller_module_name", "environment",
-    "settings", "clientcert", "clientversion", "clientnoop", "servername", "serverip", "serverversion",
+    "facts",
+    "trusted",
+    "server_facts",
+    "title",
+    "name",
+    "module_name",
+    "caller_module_name",
+    "environment",
+    "settings",
+    "clientcert",
+    "clientversion",
+    "clientnoop",
+    "servername",
+    "serverip",
+    "serverversion",
 ];
 
-/// Variables déclarées par une classe ou un define (paramètres et affectations).
+/// Variables declared by a class or define (parameters and assignments).
 fn declared(params: &[NParam], body: &[Node]) -> HashSet<String> {
     let mut set: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
     fn go(n: &Node, set: &mut HashSet<String>) {
@@ -66,10 +79,10 @@ struct Walk<'a> {
     index: &'a Index,
     builtins: &'a Builtins,
     out: Vec<Occ>,
-    /// Classe ou define courant, avec ses variables.
+    /// Current class or define, with its variables.
     owner: Option<(String, HashSet<String>)>,
     parent: Option<String>,
-    /// Portées locales (node, lambdas) : (début, variables).
+    /// Local scopes (node, lambdas): (start, variables).
     scopes: Vec<(usize, HashSet<String>)>,
     seen: HashSet<Key>,
 }
@@ -79,7 +92,7 @@ impl Walk<'_> {
         self.out.push(Occ { key, s, e, def });
     }
 
-    /// Plage du dernier segment `name` dans `s..e`.
+    /// Range of the last segment `name` in `s..e`.
     fn find(&self, s: usize, e: usize, name: &str) -> Option<(usize, usize)> {
         let text = self.src.get(s..e)?;
         let at = s + text.rfind(name)?;
@@ -127,7 +140,7 @@ impl Walk<'_> {
                 return;
             }
             if let Some((a, b)) = self.find(s, e, var) {
-                // La variable peut être héritée d'une classe parente.
+                // The variable may be inherited from a parent class.
                 let owner = self.inherited(class, var, 0).unwrap_or_else(|| class.to_string());
                 self.add(Key::Member(owner, var.into()), a, b, false);
                 if let Some((x, y)) = self.find(s, a, class) {
@@ -143,7 +156,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Nom de classe écrit dans une chaîne ou un mot nu.
+    /// Class name written in a string or a bare word.
     fn class_name(&mut self, n: &Node) {
         match &n.k {
             K::Array(a) => a.iter().for_each(|x| self.class_name(x)),
@@ -173,7 +186,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Étiquettes « @param » du commentaire qui précède la définition.
+    /// "@param" tags of the comment before the definition.
     fn doc_tags(&mut self, start: usize, owner: &str) {
         let mut end = self.src[..start].rfind('\n').map_or(0, |p| p + 1);
         while end > 0 {
@@ -184,7 +197,7 @@ impl Walk<'_> {
             }
             if let Some(at) = line.find("@param ") {
                 let rest = &line[at + 7..];
-                // « @param [Type] nom » ou « @param nom ».
+                // "@param [Type] name" or "@param name".
                 let skip = if rest.starts_with('[') { rest.find("] ").map_or(0, |p| p + 2) } else { 0 };
                 let name: String = rest[skip..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                 if !name.is_empty() {
@@ -252,9 +265,10 @@ impl Walk<'_> {
                 self.scopes.pop();
             }
             K::Lambda { params, body } => {
-                // Les variables déjà visibles restent celles de la portée englobante.
+                // The variables already visible stay those of the enclosing scope.
                 let mut vars: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
-                let outer: HashSet<String> = self.owner.iter().flat_map(|o| o.1.iter().cloned()).chain(self.scopes.iter().flat_map(|s| s.1.iter().cloned())).collect();
+                let outer: HashSet<String> =
+                    self.owner.iter().flat_map(|o| o.1.iter().cloned()).chain(self.scopes.iter().flat_map(|s| s.1.iter().cloned())).collect();
                 vars.extend(declared(&[], body).into_iter().filter(|v| !outer.contains(v)));
                 self.scopes.push((n.s, vars));
                 for p in params {
@@ -336,7 +350,7 @@ impl Walk<'_> {
                     let sub = if f == "file" { "files" } else { "templates" };
                     let path = self.index.module_file(&spec, sub);
                     self.file(&args[0], path.clone());
-                    // Les clés passées à epp() désignent les paramètres du gabarit.
+                    // The keys given to epp() mean the parameters of the template.
                     if let (Some(path), Some(K::Hash(pairs))) = (path.filter(|_| f == "epp"), args.get(1).map(|a| &a.k)) {
                         for (k, _) in pairs {
                             if let Some(name) = text(k) {
@@ -424,7 +438,7 @@ impl Walk<'_> {
     }
 }
 
-/// Dans un gabarit ERB, « @x » désigne la variable x de chaque classe qui l'appelle.
+/// In an ERB template, "@x" means the variable x of each class that calls it.
 fn erb(w: &mut Walk) {
     let t = crate::erb::parse_erb(w.src);
     let callers: Vec<_> = w.index.callers(w.path).into_iter().cloned().collect();
@@ -466,7 +480,7 @@ fn erb(w: &mut Walk) {
     }
 }
 
-/// Clés Hiera `classe::param:` d'un fichier de données.
+/// Hiera keys `class::param:` of a data file.
 fn hiera(src: &str, out: &mut Vec<Occ>) {
     let mut at = 0;
     for line in src.split_inclusive('\n') {
@@ -503,7 +517,7 @@ pub fn occurrences(path: &Path, src: &str, index: &Index, builtins: &Builtins) -
     w.out
 }
 
-/// Fichiers du projet susceptibles de contenir des références.
+/// Files of the project that may hold references.
 pub fn workspace_files(index: &Index) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = index.roots.iter().map(|r| (r.clone(), 0)).collect();

@@ -1,31 +1,30 @@
-//! Fichiers de données : YAML Hiera et metadata.json.
+//! Data files: Hiera YAML and metadata.json.
 
 use crate::lint::{Options, Out, Severity};
 use crate::parser::DefKind;
-use crate::types::{accepts_text, Val};
+use crate::types::{Val, accepts_text};
+use Severity::{Error, Warning};
 use std::collections::HashSet;
 use std::path::Path;
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, TScalarStyle};
-use Severity::{Error, Warning};
 
-/// Un fichier de données Hiera (et non un YAML quelconque).
+/// A Hiera data file (not just any YAML).
 pub fn is_hiera(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "yaml" || e == "yml" || e == "eyaml")
-        && (path.file_name().is_some_and(|n| n == "hiera.yaml")
-            || path.components().any(|c| c.as_os_str() == "data" || c.as_os_str() == "hieradata"))
+        && (path.file_name().is_some_and(|n| n == "hiera.yaml") || path.components().any(|c| c.as_os_str() == "data" || c.as_os_str() == "hieradata"))
 }
 
 pub struct Entry {
     pub key: String,
-    /// Octets de la clé dans le fichier.
+    /// Bytes of the key in the file.
     pub start: usize,
     pub end: usize,
     pub value: Val,
     pub value_start: usize,
 }
 
-/// Valeur d'un scalaire, résolue comme le fait le Ruby de Hiera (YAML 1.1).
+/// Value of a scalar, resolved as the Ruby of Hiera does (YAML 1.1).
 fn scalar(text: &str, style: TScalarStyle) -> Val {
     if text.contains("%{") {
         return Val::Unknown;
@@ -37,7 +36,7 @@ fn scalar(text: &str, style: TScalarStyle) -> Val {
         "" | "~" | "null" | "Null" | "NULL" => Val::Undef,
         "true" | "True" | "TRUE" | "yes" | "Yes" | "YES" | "on" | "On" | "ON" => Val::Bool(true),
         "false" | "False" | "FALSE" | "no" | "No" | "NO" | "off" | "Off" | "OFF" => Val::Bool(false),
-        // « :symbole » et dates ne correspondent à aucun type vérifiable.
+        // ":symbol" and dates match no type that can be checked.
         t if t.starts_with(':') => Val::Unknown,
         t => {
             if let Ok(i) = t.parse() {
@@ -136,19 +135,18 @@ impl MarkedEventReceiver for Reader<'_> {
     }
 }
 
-/// Ce mot, écrit sans guillemets, reste-t-il une chaîne ?
+/// Is this word, written without quotes, still a string?
 pub fn is_plain_string(word: &str) -> bool {
-    !word.contains([':', '#', '{', '}', '[', ']', ',', '&', '*', '!', '|', '>', '%', '@'])
-        && matches!(scalar(word, TScalarStyle::Plain), Val::Str(_))
+    !word.contains([':', '#', '{', '}', '[', ']', ',', '&', '*', '!', '|', '>', '%', '@']) && matches!(scalar(word, TScalarStyle::Plain), Val::Str(_))
 }
 
-/// Clés de premier niveau, clés en double, ou l'erreur (position, message).
+/// Top-level keys, duplicate keys, or the error (position, message).
 #[allow(clippy::type_complexity)]
 pub fn parse_yaml(src: &str) -> Result<(Vec<Entry>, Vec<(usize, usize, String)>), (usize, String)> {
     let mut lines = vec![0];
     lines.extend(src.match_indices('\n').map(|x| x.0 + 1));
     let mut r = Reader { src, lines, stack: Vec::new(), entries: Vec::new(), duplicates: Vec::new(), pending: None, value_start: 0 };
-    // Un document trop imbriqué ferait déborder la pile de l'analyseur.
+    // A document nested too deep would overflow the stack of the parser.
     let deep = src.lines().any(|l| l.len() - l.trim_start_matches([' ', '[', '{', '-']).len() > 400);
     if deep {
         return Ok((Vec::new(), Vec::new()));
@@ -171,22 +169,34 @@ pub fn lint_yaml(src: &str, o: &Options, out: &mut Out) {
         }
     };
     for (s, e, k) in duplicates {
-        out.push("hiera-duplicate-key", Warning, s, e, format!("Clé « {k} » en double : seule la dernière compte"));
+        out.push(
+            "hiera-duplicate-key",
+            Warning,
+            s,
+            e,
+            trf!("Duplicate key \"{k}\": only the last one counts", "Clé « {k} » en double : seule la dernière compte"),
+        );
     }
     for entry in entries {
         let Some((class, param)) = entry.key.rsplit_once("::") else { continue };
         let Some(sym) = o.index.find(class, &[DefKind::Class]) else { continue };
         let Some(p) = sym.params.iter().find(|p| p.name == param) else {
-            out.push("hiera-unknown-key", Warning, entry.start, entry.end, format!("La classe {class} n'a pas de paramètre ${param}"));
+            out.push(
+                "hiera-unknown-key",
+                Warning,
+                entry.start,
+                entry.end,
+                trf!("Class {class} has no parameter ${param}", "La classe {class} n'a pas de paramètre ${param}"),
+            );
             continue;
         };
-        // Une valeur nulle laisse la valeur par défaut s'appliquer.
+        // A null value lets the default value apply.
         if matches!(entry.value, Val::Undef) && p.default.is_some() {
             continue;
         }
         if let Some(ty) = p.ty.as_deref().filter(|t| !accepts_text(t, &entry.value, o.index)) {
             let end = src[entry.value_start..].find('\n').map_or(src.len(), |n| entry.value_start + n);
-            out.push("hiera-type-mismatch", Warning, entry.value_start, end, format!("Type attendu pour {} : {ty}", entry.key));
+            out.push("hiera-type-mismatch", Warning, entry.value_start, end, trf!("Expected type for {}: {ty}", "Type attendu pour {} : {ty}", entry.key));
         }
     }
 }
@@ -206,12 +216,18 @@ pub fn lint_metadata(src: &str, out: &mut Out) {
     };
     for field in ["name", "version"] {
         if value[field].as_str().is_none_or(str::is_empty) {
-            out.push("metadata", Warning, 0, 1, format!("Champ « {field} » manquant"));
+            out.push("metadata", Warning, 0, 1, trf!("Missing field \"{field}\"", "Champ « {field} » manquant"));
         }
     }
     let deps = &value["dependencies"];
     if !deps.is_null() && !deps.as_array().is_some_and(|a| a.iter().all(|d| d["name"].is_string())) {
         let at = src.find("\"dependencies\"").unwrap_or(0);
-        out.push("metadata", Warning, at, at + 1, "« dependencies » doit être une liste d'objets avec « name »");
+        out.push(
+            "metadata",
+            Warning,
+            at,
+            at + 1,
+            tr!("\"dependencies\" must be a list of objects with \"name\"", "« dependencies » doit être une liste d'objets avec « name »"),
+        );
     }
 }

@@ -2,6 +2,10 @@
 //! rules and safe fixes. Shared by the `puppet-ls` language server and the
 //! `puppet-lint-rs` linter.
 
+// First: its macros (tr!, trf!) are used by the other modules.
+#[macro_use]
+pub mod i18n;
+
 pub mod builtins;
 pub mod check;
 pub mod data;
