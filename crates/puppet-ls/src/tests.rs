@@ -365,7 +365,8 @@ fn renaming_a_parameter_follows_templates_and_data() {
     let d = site("rename");
     let mut project = crate::project::Project::new(std::slice::from_ref(&d.root), "9");
     let done = project.rename("web::port", "listen_port", true).unwrap();
-    let files: std::collections::BTreeSet<&str> = done["edits"].as_array().unwrap().iter().map(|e| e["file"].as_str().unwrap()).collect();
+    // Native paths: "\\" on Windows.
+    let files: std::collections::BTreeSet<String> = done["edits"].as_array().unwrap().iter().map(|e| e["file"].as_str().unwrap().replace('\\', "/")).collect();
     assert_eq!(files.into_iter().collect::<Vec<_>>(), ["data/common.yaml", "manifests/init.pp", "templates/site.erb"]);
     let read = |p: &str| std::fs::read_to_string(d.root.join(p)).unwrap();
     assert!(read("templates/site.erb").contains("@listen_port"));
