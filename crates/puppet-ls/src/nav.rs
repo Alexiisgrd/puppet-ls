@@ -106,10 +106,11 @@ impl Walk<'_> {
         }
         let text = std::fs::read_to_string(&sym.path).ok()?;
         for n in &parse(&text).ast {
-            if let K::Def { name, params, body, .. } = &n.k {
-                if name == class && declared(params, body).contains(var) {
-                    return Some(class.to_string());
-                }
+            if let K::Def { name, params, body, .. } = &n.k
+                && name == class
+                && declared(params, body).contains(var)
+            {
+                return Some(class.to_string());
             }
         }
         (depth < 5).then(|| self.inherited(sym.inherits.as_deref()?, var, depth + 1)).flatten()
@@ -353,10 +354,10 @@ impl Walk<'_> {
                     // The keys given to epp() mean the parameters of the template.
                     if let (Some(path), Some(K::Hash(pairs))) = (path.filter(|_| f == "epp"), args.get(1).map(|a| &a.k)) {
                         for (k, _) in pairs {
-                            if let Some(name) = text(k) {
-                                if let Some((a, b)) = self.find(k.s, k.e, &name) {
-                                    self.add(Key::Local(path.clone(), 0, name), a, b, false);
-                                }
+                            if let Some(name) = text(k)
+                                && let Some((a, b)) = self.find(k.s, k.e, &name)
+                            {
+                                self.add(Key::Local(path.clone(), 0, name), a, b, false);
                             }
                         }
                     }
@@ -367,13 +368,13 @@ impl Walk<'_> {
                     let Some(value) = text(a) else { continue };
                     let name = value.trim_start_matches('$').trim_start_matches("::");
                     if f == "getvar" || value.starts_with('$') {
-                        if let Some((class, var)) = name.split('.').next().unwrap_or(name).rsplit_once("::") {
-                            if let Some(at) = self.src.get(a.s..a.e).and_then(|t| t.find(name)).map(|p| a.s + p) {
-                                let v = at + class.len() + 2;
-                                self.add(Key::Class(class.into()), at, at + class.len(), false);
-                                let owner = self.inherited(class, var, 0).unwrap_or_else(|| class.to_string());
-                                self.add(Key::Member(owner, var.into()), v, v + var.len(), false);
-                            }
+                        if let Some((class, var)) = name.split('.').next().unwrap_or(name).rsplit_once("::")
+                            && let Some(at) = self.src.get(a.s..a.e).and_then(|t| t.find(name)).map(|p| a.s + p)
+                        {
+                            let v = at + class.len() + 2;
+                            self.add(Key::Class(class.into()), at, at + class.len(), false);
+                            let owner = self.inherited(class, var, 0).unwrap_or_else(|| class.to_string());
+                            self.add(Key::Member(owner, var.into()), v, v + var.len(), false);
                         }
                     } else if self.index.find(name, &[DefKind::Class]).is_some() {
                         self.class_name(a);
@@ -399,10 +400,12 @@ impl Walk<'_> {
             _ => return self.walk(ty),
         };
         let builtin = self.builtins.types.contains_key(&name);
-        if !builtin && name != "class" && !matches!(ty.k, K::Access(..)) {
-            if let Some((a, b)) = self.find(ty.s, ty.e, ty.e.checked_sub(ty.s).and(self.src.get(ty.s..ty.e)).unwrap_or(&name).trim_start_matches("::")) {
-                self.add(Key::Class(name.clone()), a, b, false);
-            }
+        if !builtin
+            && name != "class"
+            && !matches!(ty.k, K::Access(..))
+            && let Some((a, b)) = self.find(ty.s, ty.e, ty.e.checked_sub(ty.s).and(self.src.get(ty.s..ty.e)).unwrap_or(&name).trim_start_matches("::"))
+        {
+            self.add(Key::Class(name.clone()), a, b, false);
         }
         for body in bodies {
             let mut owner = (!builtin).then(|| name.clone());
@@ -421,16 +424,16 @@ impl Walk<'_> {
                 }
             }
             for a in &body.attrs {
-                if let Some(owner) = owner.as_ref().filter(|o| *o != "class" && a.name != "*") {
-                    if !self.builtins.metaparams.contains_key(&a.name) {
-                        self.add(Key::Member(owner.clone(), a.name.clone()), a.s, a.s + a.name.len(), false);
-                    }
+                if let Some(owner) = owner.as_ref().filter(|o| *o != "class" && a.name != "*")
+                    && !self.builtins.metaparams.contains_key(&a.name)
+                {
+                    self.add(Key::Member(owner.clone(), a.name.clone()), a.s, a.s + a.name.len(), false);
                 }
-                if a.name == "source" {
-                    if let K::Str { text: Some(u), .. } = &a.value.k {
-                        let path = u.strip_prefix("puppet:///modules/").and_then(|s| self.index.module_file(s, "files"));
-                        self.file(&a.value, path);
-                    }
+                if a.name == "source"
+                    && let K::Str { text: Some(u), .. } = &a.value.k
+                {
+                    let path = u.strip_prefix("puppet:///modules/").and_then(|s| self.index.module_file(s, "files"));
+                    self.file(&a.value, path);
                 }
                 self.walk(&a.value);
             }

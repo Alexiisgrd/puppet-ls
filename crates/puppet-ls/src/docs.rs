@@ -124,7 +124,7 @@ pub fn parse_strings(doc: &str) -> Strings {
 pub fn symbol_signature(s: &Symbol, returns: Option<&str>) -> String {
     let what = match s.kind {
         DefKind::Class => "class",
-        DefKind::Define if s.native => "type natif",
+        DefKind::Define if s.native => tr!("native type", "type natif"),
         DefKind::Define => "define",
         DefKind::Function => "function",
         DefKind::Plan => "plan",
@@ -179,10 +179,10 @@ pub fn render(markdown: bool, code: &str, doc: &Strings) -> String {
         parts.push(format!("{}\n{}", if markdown { tr!("**Parameters**", "**Paramètres**") } else { tr!("Parameters:", "Paramètres :") }, list.join("\n")));
     }
     if !doc.returns.is_empty() {
-        parts.push(format!("{} {}", if markdown { "**Retour**" } else { "Retour :" }, doc.returns));
+        parts.push(format!("{} {}", if markdown { tr!("**Return**", "**Retour**") } else { tr!("Return:", "Retour :") }, doc.returns));
     }
     for (title, code) in doc.examples.iter().take(3) {
-        let head = if title.is_empty() { "Exemple".to_string() } else { format!("Exemple : {title}") };
+        let head = if title.is_empty() { tr!("Example", "Exemple").to_string() } else { trf!("Example: {title}", "Exemple : {title}") };
         parts.push(format!("{head}\n{}", fence(&shorten(code, 600))));
     }
     parts.join("\n\n")

@@ -16,6 +16,7 @@ pub mod index;
 pub mod lexer;
 pub mod lint;
 pub mod parser;
+pub mod paths;
 pub mod sem;
 pub mod style;
 pub mod types;

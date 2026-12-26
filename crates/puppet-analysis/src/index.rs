@@ -69,7 +69,7 @@ fn walk(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<Pat
         return;
     }
     // Symbolic links are common in modulepaths; loops are avoided.
-    let Ok(real) = dir.canonicalize() else { return };
+    let Ok(real) = crate::paths::canonical(dir) else { return };
     if !seen.insert(real) {
         return;
     }
@@ -211,7 +211,7 @@ impl Index {
     /// Is there another definition of the same name in another file?
     pub fn duplicate(&self, name: &str, kinds: &[DefKind], here: Option<&Path>) -> bool {
         let Some(here) = here else { return false };
-        let same = |p: &Path| p == here || std::fs::canonicalize(p).ok() == std::fs::canonicalize(here).ok();
+        let same = |p: &Path| p == here || crate::paths::canonical(p).ok() == crate::paths::canonical(here).ok();
         let found: Vec<&Symbol> = self.files.values().flat_map(|f| &f.1).filter(|s| kinds.contains(&s.kind) && s.name == name).collect();
         // Only the definition where Puppet looks for it counts: the others duplicate it.
         let canonical = |p: &Path| {
@@ -259,7 +259,7 @@ impl Index {
 
     /// Who uses this template?
     pub fn callers(&self, template: &Path) -> Vec<&Call> {
-        let same = |p: &Path| p == template || std::fs::canonicalize(p).ok() == std::fs::canonicalize(template).ok();
+        let same = |p: &Path| p == template || crate::paths::canonical(p).ok() == crate::paths::canonical(template).ok();
         let mut found: Vec<&Call> = self
             .calls
             .values()
@@ -307,14 +307,13 @@ fn template_calls(src: &str) -> Vec<Call> {
             body.iter().for_each(|c| calls(c, name, &own, out));
             return;
         }
-        if let K::Call { name, args, .. } = &n.k {
-            if let K::Name(f) = &name.k {
-                if f == "template" || f == "epp" {
-                    for a in args.iter().take(if f == "epp" { 1 } else { args.len() }) {
-                        if let K::Str { text: Some(spec), .. } = &a.k {
-                            out.push(Call { spec: spec.clone(), owner: owner.to_string(), vars: vars.clone() });
-                        }
-                    }
+        if let K::Call { name, args, .. } = &n.k
+            && let K::Name(f) = &name.k
+            && (f == "template" || f == "epp")
+        {
+            for a in args.iter().take(if f == "epp" { 1 } else { args.len() }) {
+                if let K::Str { text: Some(spec), .. } = &a.k {
+                    out.push(Call { spec: spec.clone(), owner: owner.to_string(), vars: vars.clone() });
                 }
             }
         }
@@ -376,11 +375,9 @@ fn resource_api(src: &str, new: &dyn Fn(DefKind, String, usize) -> Symbol, out: 
             out.push(new(DefKind::Define, name, offset));
         } else if t.starts_with("attributes:") {
             in_attrs = true;
-        } else if in_attrs {
-            if let (Some((name, rest)), Some(sym)) = (t.split_once(": {"), out.last_mut()) {
-                let ty = rest.split_once("type:").and_then(|x| quoted(x.1));
-                sym.params.push(Param { name: name.trim().into(), ty, default: None, doc: String::new(), rest: false });
-            }
+        } else if in_attrs && let (Some((name, rest)), Some(sym)) = (t.split_once(": {"), out.last_mut()) {
+            let ty = rest.split_once("type:").and_then(|x| quoted(x.1));
+            sym.params.push(Param { name: name.trim().into(), ty, default: None, doc: String::new(), rest: false });
         }
         offset += line.len();
     }

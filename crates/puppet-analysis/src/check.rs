@@ -78,11 +78,11 @@ pub fn line_col(src: &str, at: usize) -> (usize, usize) {
 fn build_index(inputs: &[PathBuf], cfg: &LintConfig) -> index::Index {
     let mut index = index::Index::default();
     for r in &cfg.roots {
-        index.add_root(r.canonicalize().unwrap_or_else(|_| r.clone()));
+        index.add_root(crate::paths::canonical(r).unwrap_or_else(|_| r.clone()));
     }
     // The project of each input is indexed, whatever the current directory.
     for i in inputs {
-        if let Ok(full) = i.canonicalize() {
+        if let Ok(full) = crate::paths::canonical(i) {
             let probe = if full.is_dir() { full.join("_") } else { full };
             if let Some(r) = project_root(&probe) {
                 index.add_root(r);
@@ -111,7 +111,7 @@ pub fn lint_paths(inputs: &[PathBuf], stdin: Option<&str>, cfg: &LintConfig) -> 
             Some(s) => s.to_string(),
             None => read(f)?,
         };
-        let full = f.canonicalize().unwrap_or_else(|_| std::env::current_dir().map_or(f.clone(), |d| d.join(f)));
+        let full = crate::paths::canonical(f).unwrap_or_else(|_| std::env::current_dir().map_or(f.clone(), |d| d.join(f)));
         let mut off = cfg.disabled.clone();
         if let Some(dir) = full.parent() {
             off.extend(lint::rc_disabled(dir));
@@ -182,7 +182,7 @@ pub fn diff(name: &str, old: &str, new: &str) -> String {
 
 /// Replaces a file without ever leaving it half written.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    let real = path.canonicalize().map_err(|e| e.to_string())?;
+    let real = crate::paths::canonical(path).map_err(|e| e.to_string())?;
     let tmp = real.with_extension(format!("puppet-ls-{}", std::process::id()));
     let done = std::fs::write(&tmp, text)
         .and_then(|()| std::fs::set_permissions(&tmp, std::fs::metadata(&real)?.permissions()))
@@ -204,7 +204,7 @@ pub fn fix_path(path: &Path, stdin: Option<&str>, cfg: &LintConfig, index: &inde
     if stdin.is_none() && std::fs::read(path).is_ok_and(|b| std::str::from_utf8(&b).is_err()) {
         return Ok((src.clone(), src, 0));
     }
-    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let full = crate::paths::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     let mut off = cfg.disabled.clone();
     if let Some(dir) = full.parent() {
         off.extend(lint::rc_disabled(dir));

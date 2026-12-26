@@ -1,9 +1,10 @@
-# Extrait statiquement les types, paramètres et fonctions d'un dépôt OpenVox.
+# Extracts the types, parameters and functions of an OpenVox repository, statically.
+# Usage: ruby -EUTF-8:UTF-8 tools/extract.rb /path/to/openvox > crates/puppet-analysis/data/openvox9.json
 require 'json'
 require 'ripper'
 root = ARGV[0]
 
-# Lecture de l'AST Ripper : on n'exécute aucun code du dépôt.
+# Reads the Ripper AST: no code of the repository is run.
 def str_of(node)
   return nil unless node.is_a?(Array)
   case node[0]
@@ -149,10 +150,10 @@ files.each do |f|
     end
   end
 end
-# « provider » existe implicitement dès qu'un type a des providers.
+# "provider" exists implicitly as soon as a type has providers.
 types.each do |name, t|
   next unless Dir.exist?("#{root}/lib/puppet/provider/#{name}")
-  t['params']['provider'] ||= { 'doc' => "Provider à utiliser pour cette ressource.", 'kind' => 'param',
+  t['params']['provider'] ||= { 'doc' => "The specific backend to use for this resource.", 'kind' => 'param',
     'values' => Dir["#{root}/lib/puppet/provider/#{name}/*.rb"].map { |f| File.basename(f, '.rb') }.sort }
 end
 %w[component whit].each { |t| types.delete(t) }
@@ -168,7 +169,7 @@ Dir["#{root}/lib/puppet/functions/*.rb", "#{root}/lib/puppet/parser/functions/*.
   functions[name] ||= summary(doc)
 end
 
-# Signatures : lues dans les blocs « dispatch » (ou la méthode du même nom).
+# Signatures: read in the "dispatch" blocks (or the method of the same name).
 PARAM = { 'param' => '', 'required_param' => '', 'optional_param' => '?', 'repeated_param' => '*',
           'optional_repeated_param' => '*', 'required_repeated_param' => '+', 'block_param' => '&',
           'required_block_param' => '&', 'optional_block_param' => '&?' }
@@ -214,7 +215,7 @@ Dir["#{root}/lib/puppet/functions/*.rb"].sort.each do |f|
   signatures[name] = list unless list.empty?
 end
 
-# Les fonctions de l'ancienne API ne déclarent pas leurs paramètres : liste tenue à la main.
+# The functions of the old API do not declare their parameters: a list kept by hand.
 LEGACY = {
   'create_resources' => 'String:type Hash:instances Hash:defaults?', 'digest' => 'String:value',
   'fail' => 'Any:message*', 'file' => 'String:path+', 'fqdn_rand' => 'Integer:max Any:seed*',

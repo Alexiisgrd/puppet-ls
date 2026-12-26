@@ -109,16 +109,17 @@ fn scan(src: &str, from: usize, to: usize, out: &mut Vec<VarRef>, depth: usize) 
                     .map(|p| p.len().min(if after.starts_with('[') { 1 } else { p.len() }));
                 if let Some(n) = open {
                     let q = i + 5 + n;
-                    if q < to && matches!(b[q], b'\'' | b'"') {
-                        if let Some(len) = src[q + 1..to].find(b[q] as char) {
-                            let name = &src[q + 1..q + 1 + len];
-                            let bare = name.trim_start_matches("::");
-                            if !bare.is_empty() && bare.bytes().all(|c| ident(c) || c == b':') {
-                                let start = q + 1 + name.len() - bare.len();
-                                out.push(VarRef { name: bare.into(), start, end: start + bare.len(), assigned: false });
-                            }
-                            i = q + 1 + len;
+                    if q < to
+                        && matches!(b[q], b'\'' | b'"')
+                        && let Some(len) = src[q + 1..to].find(b[q] as char)
+                    {
+                        let name = &src[q + 1..q + 1 + len];
+                        let bare = name.trim_start_matches("::");
+                        if !bare.is_empty() && bare.bytes().all(|c| ident(c) || c == b':') {
+                            let start = q + 1 + name.len() - bare.len();
+                            out.push(VarRef { name: bare.into(), start, end: start + bare.len(), assigned: false });
                         }
+                        i = q + 1 + len;
                     }
                 }
             }

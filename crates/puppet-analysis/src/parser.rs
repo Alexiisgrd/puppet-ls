@@ -420,23 +420,24 @@ impl<'a> Parser<'a> {
                 return Some(self.resource(e, name, first, kind, virt));
             }
         }
-        if let K::Name(name) = &e.k {
-            if STATEMENT_CALLS.contains(&name.as_str()) && self.starts_value() {
-                let name = name.clone();
-                let mut args = Vec::new();
-                loop {
-                    let a = self.expression();
-                    if matches!(name.as_str(), "include" | "require" | "contain") {
-                        self.class_arg(&a);
-                    }
-                    args.push(a);
-                    if !self.eat(",") || !self.starts_value() {
-                        break;
-                    }
+        if let K::Name(name) = &e.k
+            && STATEMENT_CALLS.contains(&name.as_str())
+            && self.starts_value()
+        {
+            let name = name.clone();
+            let mut args = Vec::new();
+            loop {
+                let a = self.expression();
+                if matches!(name.as_str(), "include" | "require" | "contain") {
+                    self.class_arg(&a);
                 }
-                let s = e.s;
-                return Some(self.node(s, K::Call { name: Box::new(e), args, lambda: None }));
+                args.push(a);
+                if !self.eat(",") || !self.starts_value() {
+                    break;
+                }
             }
+            let s = e.s;
+            return Some(self.node(s, K::Call { name: Box::new(e), args, lambda: None }));
         }
         // A lone value has no effect, except at the end of a block or in a relationship.
         let inert = match &e.k {
@@ -1125,10 +1126,11 @@ impl<'a> Parser<'a> {
                     let pairs = self.pairs();
                     let mut seen = std::collections::HashSet::new();
                     for (k, _) in &pairs {
-                        if let K::Str { text: Some(x), .. } | K::Name(x) | K::Num(x) = &k.k {
-                            if !seen.insert(x.clone()) && self.out.error.is_none() {
-                                self.out.error = Some((k.s, k.e, trf!("key \"{x}\" declared twice", "clé « {x} » déclarée deux fois")));
-                            }
+                        if let K::Str { text: Some(x), .. } | K::Name(x) | K::Num(x) = &k.k
+                            && !seen.insert(x.clone())
+                            && self.out.error.is_none()
+                        {
+                            self.out.error = Some((k.s, k.e, trf!("key \"{x}\" declared twice", "clé « {x} » déclarée deux fois")));
                         }
                     }
                     K::Hash(pairs)
@@ -1273,10 +1275,10 @@ impl<'a> Parser<'a> {
                 out.push(Node { s: start, e: j, k: K::Var(code.to_string()) });
             } else {
                 let mut sub = parse_nested(code, self.depth);
-                if let Some((a, z, m)) = sub.error.take() {
-                    if self.out.error.is_none() {
-                        self.out.error = Some((start + a, (start + z).min(j), trf!("in \"${{...}}\": {m}", "dans « ${{...}} » : {m}")));
-                    }
+                if let Some((a, z, m)) = sub.error.take()
+                    && self.out.error.is_none()
+                {
+                    self.out.error = Some((start + a, (start + z).min(j), trf!("in \"${{...}}\": {m}", "dans « ${{...}} » : {m}")));
                 }
                 for mut n in sub.ast {
                     shift(&mut n, start);

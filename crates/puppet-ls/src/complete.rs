@@ -141,7 +141,7 @@ fn signature(s: &Symbol) -> String {
 pub fn describe(s: &Symbol) -> String {
     let what = match s.kind {
         DefKind::Class => "class",
-        DefKind::Define if s.native => "type natif",
+        DefKind::Define if s.native => tr!("native type", "type natif"),
         DefKind::Define => "define",
         DefKind::Function => "function",
         DefKind::Plan => "plan",

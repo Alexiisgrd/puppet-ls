@@ -326,10 +326,10 @@ impl Sem<'_, '_> {
         }
         // The variables of a parent class are visible.
         let parent = self.scopes.iter().rev().find_map(|s| s.class.clone());
-        if let Some(parent) = parent.and_then(|c| self.o.index.find(&c, &[DefKind::Class]).and_then(|s| s.inherits.clone())) {
-            if class_var(self.o.index, &parent, bare, 0) != Some(false) {
-                return;
-            }
+        if let Some(parent) = parent.and_then(|c| self.o.index.find(&c, &[DefKind::Class]).and_then(|s| s.inherits.clone()))
+            && class_var(self.o.index, &parent, bare, 0) != Some(false)
+        {
+            return;
         }
         let local_scope = self.scopes.iter().any(|s| matches!(s.kind, Some(DefKind::Class | DefKind::Define)));
         if local_scope {
@@ -594,14 +594,11 @@ impl Sem<'_, '_> {
         self.walk_all(body);
         self.unused(params, body, kind);
         self.reads.extend(reads);
-        if let (Some(ty), Some(last)) = (returns, body.last()) {
-            if !accepts(ty, &literal(last), self.o.index, 0) && !matches!(last.k, K::Name(_)) {
-                self.err(
-                    "type-mismatch",
-                    last,
-                    tr!("The returned value does not match the declared type", "La valeur retournée ne respecte pas le type annoncé"),
-                );
-            }
+        if let (Some(ty), Some(last)) = (returns, body.last())
+            && !accepts(ty, &literal(last), self.o.index, 0)
+            && !matches!(last.k, K::Name(_))
+        {
+            self.err("type-mismatch", last, tr!("The returned value does not match the declared type", "La valeur retournée ne respecte pas le type annoncé"));
         }
         self.scopes.truncate(1);
         self.scopes.extend(top);
@@ -719,11 +716,11 @@ impl Sem<'_, '_> {
             }
             "epp" => self.epp(n, args),
             "file" | "template" => {
-                if let [only] = args {
-                    if let Val::Str(spec) = literal(only) {
-                        let sub = if f == "file" { "files" } else { "templates" };
-                        self.require_file(only, &spec, sub);
-                    }
+                if let [only] = args
+                    && let Val::Str(spec) = literal(only)
+                {
+                    let sub = if f == "file" { "files" } else { "templates" };
+                    self.require_file(only, &spec, sub);
                 }
             }
             _ => {}
@@ -896,12 +893,11 @@ impl Sem<'_, '_> {
             }
             if name == "file" {
                 for a in b.attrs.iter().filter(|a| a.name == "source") {
-                    if let Val::Str(u) = literal(&a.value) {
-                        if let Some(spec) = u.strip_prefix("puppet:///modules/") {
-                            if index.module_file(spec, "files").is_some_and(|p| !p.exists()) {
-                                self.err("missing-file", &a.value, trf!("File not found: {u}", "Fichier introuvable : {u}"));
-                            }
-                        }
+                    if let Val::Str(u) = literal(&a.value)
+                        && let Some(spec) = u.strip_prefix("puppet:///modules/")
+                        && index.module_file(spec, "files").is_some_and(|p| !p.exists())
+                    {
+                        self.err("missing-file", &a.value, trf!("File not found: {u}", "Fichier introuvable : {u}"));
                     }
                 }
             }

@@ -188,11 +188,11 @@ fn erb(src: &str, o: &Options, out: &mut Out) {
             continue;
         }
         let name = r.name.as_str();
-        if let Some((_, new)) = LEGACY_FACTS.iter().find(|f| f.0 == name) {
-            if !callers.iter().any(|c| c.vars.contains(name)) {
-                out.push("legacy_facts", Warning, r.start - 1, r.end, trf!("Legacy fact: use @facts['{new}']", "Fact obsolète : utiliser @facts['{new}']"));
-                continue;
-            }
+        if let Some((_, new)) = LEGACY_FACTS.iter().find(|f| f.0 == name)
+            && !callers.iter().any(|c| c.vars.contains(name))
+        {
+            out.push("legacy_facts", Warning, r.start - 1, r.end, trf!("Legacy fact: use @facts['{new}']", "Fact obsolète : utiliser @facts['{new}']"));
+            continue;
         }
         // Without a known caller, nothing to say.
         if callers.is_empty() || guarded || assigned.contains(name) || TEMPLATE_GLOBALS.contains(&name) {

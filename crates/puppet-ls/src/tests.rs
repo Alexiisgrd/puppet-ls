@@ -267,7 +267,7 @@ impl Disk {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
-        Disk { root: root.canonicalize().unwrap() }
+        Disk { root: crate::paths::canonical(&root).unwrap() }
     }
 
     /// Request at the position ("¦") put in `code`, the content given to the file `file`.

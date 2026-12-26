@@ -79,10 +79,8 @@ impl Reader<'_> {
             Some(Frame::Map(pairs, key, _)) => match key.take() {
                 None => *key = Some(v),
                 Some(k) => {
-                    if top {
-                        if let Some((name, start, end)) = self.pending.take() {
-                            self.entries.push(Entry { key: name, start, end, value: v.clone(), value_start: self.value_start });
-                        }
+                    if top && let Some((name, start, end)) = self.pending.take() {
+                        self.entries.push(Entry { key: name, start, end, value: v.clone(), value_start: self.value_start });
                     }
                     pairs.push((k, v));
                 }
@@ -104,10 +102,11 @@ impl MarkedEventReceiver for Reader<'_> {
                 if is_key {
                     let quote = usize::from(matches!(style, TScalarStyle::SingleQuoted | TScalarStyle::DoubleQuoted));
                     let (s, e) = (at + quote, (at + quote + text.len()).min(self.src.len()));
-                    if let Some(Frame::Map(_, _, seen)) = self.stack.last_mut() {
-                        if text != "<<" && !seen.insert(text.clone()) {
-                            self.duplicates.push((s, e, text.clone()));
-                        }
+                    if let Some(Frame::Map(_, _, seen)) = self.stack.last_mut()
+                        && text != "<<"
+                        && !seen.insert(text.clone())
+                    {
+                        self.duplicates.push((s, e, text.clone()));
                     }
                     if self.stack.len() == 1 {
                         self.pending = Some((text.clone(), s, e));

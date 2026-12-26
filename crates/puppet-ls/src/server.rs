@@ -34,25 +34,7 @@ struct State {
     scanned: Instant,
 }
 
-pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let b = rest.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
-}
+pub use crate::paths::{path_to_uri, uri_to_path};
 
 fn is_yaml(uri: &str) -> bool {
     [".yaml", ".yml", ".eyaml"].iter().any(|x| uri.ends_with(x))
@@ -61,18 +43,6 @@ fn is_yaml(uri: &str) -> bool {
 fn capitalize_first(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
-}
-
-pub fn path_to_uri(p: &Path) -> String {
-    let mut s = String::from("file://");
-    for b in p.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            s.push(b as char);
-        } else {
-            s.push_str(&format!("%{b:02X}"));
-        }
-    }
-    s
 }
 
 fn position(src: &str, offset: usize, enc: Encoding) -> Value {
@@ -304,7 +274,7 @@ impl State {
         let t = self.builtins.types.get(name)?;
         let summary = docs::parse_strings(&t.doc);
         let snippet = Some(format!("{name} {{ '${{1:titre}}':\n  $0\n}}"));
-        Some(About { names: String::new(), doc: docs::render(md, &format!("type natif {name}"), &summary), snippet })
+        Some(About { names: String::new(), doc: docs::render(md, &trf!("native type {name}", "type natif {name}"), &summary), snippet })
     }
 
     fn item(&self, src: &str, from: usize, to: usize, word: &str, kind: u8, detail: &str) -> Value {
@@ -812,7 +782,7 @@ impl State {
                 let doc = sym.doc.lines().find_map(|l| l.trim().strip_prefix(&format!("@param {name} "))).unwrap_or("");
                 format!("{class} : {ty}${name}{def}\n\n{doc}")
             }
-            None => format!("{class} : variable ${name}"),
+            None => trf!("{class}: variable ${name}", "{class} : variable ${name}"),
         };
         let md = self.markdown_hover;
         let text = match text.trim().split_once("\n\n") {
@@ -834,7 +804,7 @@ impl State {
             let returns = (sym.kind == DefKind::Function).then(|| self.return_type(sym)).flatten();
             docs::render(md, &docs::symbol_signature(sym, returns.as_deref()), &docs::parse_strings(&sym.doc))
         } else if let Some(t) = self.builtins.types.get(&word.to_lowercase()) {
-            docs::render(md, &format!("type natif {}", word.to_lowercase()), &docs::parse_strings(&t.doc))
+            docs::render(md, &trf!("native type {}", "type natif {}", word.to_lowercase()), &docs::parse_strings(&t.doc))
         } else if let Some(d) = self.builtins.functions.get(&word) {
             let code: Vec<String> = self.builtins.signatures.get(&word).into_iter().flatten().take(6).map(|s| docs::builtin_signature(&word, s)).collect();
             let code = if code.is_empty() { format!("function {word}()") } else { code.join("\n") };

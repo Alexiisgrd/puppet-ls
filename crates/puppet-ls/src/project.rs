@@ -17,7 +17,7 @@ pub struct Project {
 
 impl Project {
     pub fn new(roots: &[PathBuf], version: &str) -> Project {
-        let roots: Vec<PathBuf> = roots.iter().map(|r| r.canonicalize().unwrap_or_else(|_| r.clone())).collect();
+        let roots: Vec<PathBuf> = roots.iter().map(|r| crate::paths::canonical(r).unwrap_or_else(|_| r.clone())).collect();
         Project { session: Session::new(&roots, version), roots }
     }
 
@@ -27,7 +27,7 @@ impl Project {
     }
 
     fn inside(&self, path: &Path) -> bool {
-        path.canonicalize().is_ok_and(|p| self.roots.iter().any(|r| p.starts_with(r)))
+        crate::paths::canonical(path).is_ok_and(|p| self.roots.iter().any(|r| p.starts_with(r)))
     }
 
     /// `file:line:column` or name (`class`, `class::parameter`, function, type).
@@ -36,7 +36,7 @@ impl Project {
         let (col, line, file) = (parts.next(), parts.next(), parts.next());
         if let (Some(Ok(col)), Some(Ok(line)), Some(file)) = (col.map(str::parse::<usize>), line.map(str::parse::<usize>), file) {
             let path = self.roots.first().map_or_else(|| PathBuf::from(file), |r| r.join(file));
-            let path = path.canonicalize().map_err(|e| format!("{file} : {e}"))?;
+            let path = crate::paths::canonical(&path).map_err(|e| format!("{file}: {e}"))?;
             let text = read(&path)?;
             let content = text.split('\n').nth(line.saturating_sub(1)).ok_or(tr!("line outside of the file", "ligne hors du fichier"))?;
             let character: usize = content.chars().take(col.saturating_sub(1)).map(char::len_utf16).sum();
@@ -108,7 +108,7 @@ impl Project {
         let mut report = Vec::new();
         let mut files = Vec::new();
         for (uri, edits) in changes {
-            let path = uri_to_path(uri).ok_or("URI invalide")?;
+            let path = uri_to_path(uri).ok_or(tr!("invalid URI", "URI invalide"))?;
             let text = read(&path)?;
             let lines: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|m| m.0 + 1)).collect();
             let byte = |p: &Value| {
@@ -170,14 +170,13 @@ impl Project {
                 "line": line_col(&text, s.offset).0, "inherits": s.inherits, "alias": s.alias, "params": params, "doc": shorten(&summary, 1500),
             }));
         }
-        if let Some((owner, param)) = name.rsplit_once("::") {
-            if let Some(s) = self.session.index().find(owner, &kinds) {
-                if let Some(p) = s.params.iter().find(|p| p.name == param.trim_start_matches('$')) {
-                    let doc = split_doc(&s.doc).1.into_iter().find(|d| d.0 == p.name).map(|d| d.1).unwrap_or_default();
-                    return Ok(json!({"name": format!("{}::{}", s.name, p.name), "kind": "parameter", "file": self.relative(&s.path),
+        if let Some((owner, param)) = name.rsplit_once("::")
+            && let Some(s) = self.session.index().find(owner, &kinds)
+            && let Some(p) = s.params.iter().find(|p| p.name == param.trim_start_matches('$'))
+        {
+            let doc = split_doc(&s.doc).1.into_iter().find(|d| d.0 == p.name).map(|d| d.1).unwrap_or_default();
+            return Ok(json!({"name": format!("{}::{}", s.name, p.name), "kind": "parameter", "file": self.relative(&s.path),
                         "type": p.ty, "default": p.default, "required": p.default.is_none(), "doc": shorten(&doc, 6000)}));
-                }
-            }
         }
         let builtins = self.session.builtins();
         if let Some(t) = builtins.types.get(&name.to_lowercase()) {

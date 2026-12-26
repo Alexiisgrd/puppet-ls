@@ -11,7 +11,7 @@ mod server;
 mod tests;
 
 // The analysis modules, at the root of the crate like the modules above.
-pub use puppet_analysis::{builtins, check, data, epp, erb, fix, i18n, index, lexer, lint, parser, sem, style, types};
+pub use puppet_analysis::{builtins, check, data, epp, erb, fix, i18n, index, lexer, lint, parser, paths, sem, style, types};
 
 use project::Project;
 use std::path::PathBuf;

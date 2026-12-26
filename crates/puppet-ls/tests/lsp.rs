@@ -58,7 +58,7 @@ impl Server {
         self.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
         let text = "# @summary A\nclass a {\n  file { '/x':\n    modee => '0644',\n  }\n}\n";
         self.send(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
-            "uri": "file:///tmp/puppet-ls-test/a.pp", "languageId": "puppet", "version": 1, "text": text}}}));
+            "uri": puppet_analysis::paths::path_to_uri(&std::env::temp_dir().join("puppet-ls-test/a.pp")), "languageId": "puppet", "version": 1, "text": text}}}));
         loop {
             let msg = self.read();
             if msg["method"] == "textDocument/publishDiagnostics" {
