@@ -120,13 +120,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "puppet-analysis"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "puppet-lint-rs"
+version = "0.4.0"
+dependencies = [
+ "puppet-analysis",
+ "serde_json",
+]
+
+[[package]]
 name = "puppet-ls"
 version = "0.4.0"
 dependencies = [
  "lsp-server",
- "serde",
+ "puppet-analysis",
  "serde_json",
- "yaml-rust2",
 ]
 
 [[package]]

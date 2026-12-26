@@ -360,7 +360,7 @@ fn hiera_survole_et_va_au_parametre() {
 #[test]
 fn renommer_un_parametre_suit_les_gabarits_et_les_donnees() {
     let d = site("rename");
-    let mut project = crate::agent::Project::new(std::slice::from_ref(&d.root), "9");
+    let mut project = crate::project::Project::new(std::slice::from_ref(&d.root), "9");
     let done = project.rename("web::port", "listen_port", true).unwrap();
     let files: std::collections::BTreeSet<&str> = done["edits"].as_array().unwrap().iter().map(|e| e["file"].as_str().unwrap()).collect();
     assert_eq!(files.into_iter().collect::<Vec<_>>(), ["data/common.yaml", "manifests/init.pp", "templates/site.erb"]);
@@ -391,7 +391,7 @@ fn hiera_nul_garde_la_valeur_par_defaut() {
     let d = site("null");
     let data = d.root.join("data/common.yaml");
     std::fs::write(&data, "---\nweb::port:\nweb::mode: on\n").unwrap();
-    let (report, _) = crate::agent::lint_paths(&[data], None, &Default::default()).unwrap();
+    let (report, _) = crate::check::lint_paths(&[data], None, &Default::default()).unwrap();
     let lines: Vec<u64> = report.iter().map(|d| d["line"].as_u64().unwrap()).collect();
     assert_eq!(lines, [3], "{report:?}");
 }
@@ -418,7 +418,7 @@ fn describe_donne_la_documentation_de_chaque_parametre() {
     let d = Disk::new("doc", &[
         ("manifests/init.pp", "# @summary Un site.\n#\n# @param port\n#   Le port\n#   d'écoute.\n# @example\n#   include web\nclass web (Integer $port = 80) {}\n"),
     ]);
-    let mut p = crate::agent::Project::new(std::slice::from_ref(&d.root), "9");
+    let mut p = crate::project::Project::new(std::slice::from_ref(&d.root), "9");
     let all = p.describe("web").unwrap();
     assert_eq!(all["doc"], "Un site.");
     assert_eq!(all["params"][0]["doc"], "Le port\nd'écoute.");

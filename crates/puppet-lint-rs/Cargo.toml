@@ -1,0 +1,16 @@
+[package]
+name = "puppet-lint-rs"
+version = "0.4.0"
+description = "Linter and fixer for Puppet / OpenVox 8 and 9 code"
+keywords = ["puppet", "openvox", "lint", "linter"]
+categories = ["development-tools", "command-line-utilities"]
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+puppet-analysis.workspace = true
+serde_json.workspace = true
