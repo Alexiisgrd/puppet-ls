@@ -1,49 +1,50 @@
-# puppet-ls pour les agents
+# puppet-ls and puppet-lint-rs for agents
 
-Ce fichier explique à un agent comment écrire du Puppet / OpenVox fiable avec
-`puppet-ls`. Vous pouvez le copier dans votre dépôt Puppet (ou y renvoyer depuis
-votre `AGENTS.md` / `CLAUDE.md`). Rien n'exécute le code du projet.
+This file tells an AI agent how to write reliable Puppet / OpenVox code with
+`puppet-ls` and `puppet-lint-rs`. Copy it into your Puppet repository, or point
+to it from your `AGENTS.md` / `CLAUDE.md`. Nothing runs the code of the project.
 
-## Méthode
+## Method
 
-1. Avant d'écrire une déclaration : `puppet-ls describe NOM` (paramètres, types,
-   valeurs par défaut, paramètres obligatoires). Au-delà de 40 paramètres, la liste
-   est compacte : `describe classe::parametre` donne la documentation de l'un d'eux.
-   Ne devinez pas un paramètre.
-2. Pour trouver une classe ou un define : `puppet-ls symbols TEXTE`.
-3. Avant de modifier une interface : `puppet-ls references classe::parametre`
-   (manifestes, gabarits et données Hiera).
-4. Pour renommer : `puppet-ls rename` plutôt qu'un remplacement de texte. Relisez
-   l'aperçu, puis ajoutez `--write`.
-5. Après chaque modification : `puppet-ls lint --format json --errors-only CHEMIN`.
-6. Pour le style : `puppet-ls fix CHEMIN`, puis `--write`.
+1. Before writing a declaration: `puppet-ls describe NAME` (parameters, types,
+   default values, required parameters). Past 40 parameters the list is short:
+   `describe class::parameter` gives the documentation of one of them. Never
+   guess a parameter.
+2. To find a class or a define: `puppet-ls symbols TEXT`.
+3. Before changing an interface: `puppet-ls references class::parameter`
+   (manifests, templates and Hiera data).
+4. To rename: `puppet-ls rename` rather than a text replacement. Read the
+   preview, then add `--write`.
+5. After each change: `puppet-lint-rs --format json --errors-only PATH`.
+6. For the style: `puppet-lint-rs --fix PATH`, then `--write`.
 
-Lancez les commandes à la racine du dépôt, ou ajoutez `--root DOSSIER`.
-Ajoutez `--openvox 8` pour viser OpenVox 8 (9 par défaut).
+Run the commands at the root of the repository, or add `--root DIR`.
+Add `--openvox 8` to target OpenVox 8 (9 by default).
 
-## Commandes
+## Commands
 
 ```sh
-puppet-ls lint --format json manifests/
-puppet-ls lint --format json --stdin-filename manifests/init.pp - < brouillon.pp
+puppet-lint-rs --format json manifests/
+puppet-lint-rs --format json --stdin-filename manifests/init.pp - < draft.pp
+puppet-lint-rs --fix --write manifests/
 puppet-ls describe apache::vhost
-puppet-ls describe apache::vhost::docroot       # documentation complète d'un paramètre
+puppet-ls describe apache::vhost::docroot       # full documentation of one parameter
 puppet-ls describe file
 puppet-ls symbols vhost
 puppet-ls definition apache::vhost
-puppet-ls definition manifests/init.pp:12:8      # ligne et colonne à partir de 1
+puppet-ls definition manifests/init.pp:12:8      # line and column from 1
 puppet-ls references apache::vhost::port
 puppet-ls rename apache::vhost::port listen_port
 puppet-ls rename apache::vhost::port listen_port --write
-puppet-ls fix --write manifests/
 ```
 
-Chaque signalement de `lint` contient `file`, `line`, `column`, `end_line`,
-`end_column`, `code`, `severity` (`error`, `warning`, `info`, `hint`), `message`
-et `fixable`. Les messages sont en français.
+Each finding of `puppet-lint-rs --format json` has `file`, `line`, `column`,
+`end_line`, `end_column`, `code`, `severity` (`error`, `warning`, `info`,
+`hint`), `message` and `fixable`. Messages are in English (set
+`PUPPET_LS_LANG=en` to be sure of it on a French system).
 
-Codes de sortie : 0 rien à signaler ; 1 erreurs (en JSON : au moins un
-signalement) ; 2 commande incorrecte.
+Exit codes: 0 nothing to report; 1 errors (in JSON: at least one finding);
+2 wrong command.
 
-Un `lint` sans erreur ne prouve pas que le catalogue compile : gardez vos tests
-(`rspec-puppet`, `--noop`).
+A lint without errors does not prove that the catalog compiles: keep your
+tests (`rspec-puppet`, `--noop`).

@@ -1,23 +1,25 @@
-# Écrire une extension pour puppet-ls
+# Writing an editor extension for puppet-ls
 
-Tout ce qu'il faut pour brancher un éditeur sur le serveur. L'extension Vim
-fournie (`puppet-ls-vim.zip`) applique exactement ceci.
+Everything needed to connect an editor to the server.
+[vim-lspkit](https://github.com/Alexiisgrd/vim-lspkit) does exactly this for
+Vim 8 and 9.
 
-## Lancement et transport
+## Start and transport
 
-- Commande : `puppet-ls --stdio`.
-- LSP 3.x, messages JSON-RPC précédés de `Content-Length: N\r\n\r\n` (N en octets).
-- Un serveur par racine de projet (dossier contenant `environment.conf`,
-  `Puppetfile` ou `metadata.json` ; à défaut, le parent de `manifests/`).
+- Command: `puppet-ls --stdio`.
+- LSP 3.x, JSON-RPC messages after `Content-Length: N\r\n\r\n` (N in bytes).
+- One server per project root (the directory holding `environment.conf`,
+  `Puppetfile` or `metadata.json`; else the parent of `manifests/`).
 
 ## initialize
 
 ```json
 {
-  "rootUri": "file:///chemin/du/projet",
+  "rootUri": "file:///path/of/the/project",
+  "locale": "en",
   "initializationOptions": {
     "openvoxVersion": "9",
-    "extraRoots": ["/dossier/ouvert"],
+    "extraRoots": ["/opened/directory"],
     "modulePath": ["/etc/puppetlabs/code/modules"],
     "disabledChecks": [],
     "enabledChecks": ["80chars"],
@@ -34,78 +36,81 @@ fournie (`puppet-ls-vim.zip`) applique exactement ceci.
 }
 ```
 
-Toutes les options sont facultatives. Ce que changent les capacités :
+Every option is optional. `locale` (`en`, `fr`...) chooses the language of
+the messages, unless `PUPPET_LS_LANG` is set. What the capabilities change:
 
-| Capacité annoncée | Effet |
+| Capability | Effect |
 |---|---|
-| `positionEncodings` contient `utf-8` | colonnes comptées en octets (sinon en unités UTF-16) |
-| `positionEncoding: "bytes"` (option) | octets imposés, pour un client qui ne sait pas l'annoncer |
-| `snippetSupport` | propositions « squelette » en plus |
-| `documentationFormat` commence par `markdown` | documentation Markdown dans les propositions |
-| `contentFormat` commence par `markdown` | survol en Markdown |
+| `positionEncodings` holds `utf-8` | columns counted in bytes (else in UTF-16 units) |
+| `positionEncoding: "bytes"` (option) | bytes forced, for a client that cannot announce it |
+| `snippetSupport` | snippet items too |
+| `documentationFormat` starts with `markdown` | Markdown documentation in the items |
+| `contentFormat` starts with `markdown` | hover in Markdown |
 
-Envoyez ensuite `initialized`.
+Then send `initialized`.
 
 ## Documents
 
-`textDocument/didOpen`, `didChange` (texte complet ou plages), `didSave`, `didClose`.
-Fichiers utiles : `.pp`, `.epp`, `templates/*.erb`, YAML Hiera, `metadata.json`.
-L'extension du nom de fichier détermine le traitement. Envoyez `didChange`
-**avant** toute requête, sinon les positions sont fausses.
+`textDocument/didOpen`, `didChange` (full text or ranges), `didSave`, `didClose`.
+Useful files: `.pp`, `.epp`, `templates/*.erb`, Hiera YAML, `metadata.json`.
+The extension of the file name decides how it is handled. Send `didChange`
+**before** any request, or the positions are wrong.
 
 ## Diagnostics
 
-Notification `textDocument/publishDiagnostics` :
-`range`, `severity` (1 erreur, 2 avertissement, 3 info, 4 indication), `code` (nom de
-la règle), `source` = `puppet-ls`, `message` (le code y figure déjà entre crochets).
+Notification `textDocument/publishDiagnostics`:
+`range`, `severity` (1 error, 2 warning, 3 info, 4 hint), `code` (name of the
+rule), `source` = `puppet-ls`, `message` (it already ends with the code in
+brackets).
 
-## Complétion
+## Completion
 
-`textDocument/completion` renvoie `{"isIncomplete": true, "items": [...]}`.
-Déclencheurs : `:` `$` `>` `[`, plus la frappe d'un mot.
+`textDocument/completion` returns `{"isIncomplete": true, "items": [...]}`.
+Triggers: `:` `$` `>` `[`, and typing a word.
 
-| Champ | Sens |
+| Field | Meaning |
 |---|---|
-| `label` | texte à afficher |
-| `labelDetails.detail` | liste des paramètres, à coller après le label : `(a, b)` |
-| `kind` | 3 fonction, 6 variable, 7 classe, 10 attribut, 12 valeur, 14 mot-clé, 15 squelette, 22 ressource, 25 type |
-| `detail` | description d'une ligne |
-| `documentation` | `{"kind": "markdown", "value": …}` ou chaîne |
-| `filterText` | texte à comparer avec ce qui est tapé (filtrer sans tenir compte de la casse) |
-| `sortText` | ordre ; le serveur envoie déjà la liste triée |
-| `insertText`, `textEdit` | ce qui remplace le mot ; **prendre la colonne de début dans `textEdit.range`** |
-| `insertTextFormat` = 2 | squelette : `${1:nom}`, `${1}`, `$0` (position finale) |
-| `additionalTextEdits` | préfixe d'espace de noms (`boum::`) à insérer avant le mot |
+| `label` | text to show |
+| `labelDetails.detail` | list of parameters, to show after the label: `(a, b)` |
+| `kind` | 3 function, 6 variable, 7 class, 10 attribute, 12 value, 14 keyword, 15 snippet, 22 resource, 25 type |
+| `detail` | one-line description |
+| `documentation` | `{"kind": "markdown", "value": ...}` or a string |
+| `filterText` | text to compare with what is typed (filter ignoring case) |
+| `sortText` | order; the server already sends the list sorted |
+| `insertText`, `textEdit` | what replaces the word; **take the start column from `textEdit.range`** |
+| `insertTextFormat` = 2 | snippet: `${1:name}`, `${1}`, `$0` (final position) |
+| `additionalTextEdits` | namespace prefix (`boom::`) to insert before the word |
 
-Appliquez `additionalTextEdits` d'abord si elles sont avant le mot, puis décalez la
-colonne de début. Indentez les lignes d'un squelette comme la ligne courante.
+Apply `additionalTextEdits` first when they are before the word, then shift the
+start column. Indent the lines of a snippet like the current line.
 
-La documentation Markdown a toujours la même forme : bloc ` ```puppet ` avec la
-signature, ligne `---`, description, `**Paramètres**`, `**Retour**`, puis les
-exemples dans des blocs ` ```puppet `.
+The Markdown documentation always has the same shape: a ` ```puppet ` block
+with the signature, a `---` line, the description, `**Parameters**`,
+`**Return**`, then the examples in ` ```puppet ` blocks (headings in French
+when the messages are).
 
-## Aide à la signature
+## Signature help
 
-`textDocument/signatureHelp`, déclencheurs `(` et `,` :
-`signatures[].label`, `signatures[].parameters[].label` (sous-chaîne du label),
-`activeSignature`, `activeParameter`. Redemandez tant que le curseur est entre les
-parenthèses. Plusieurs signatures = plusieurs formes d'appel.
+`textDocument/signatureHelp`, triggers `(` and `,`:
+`signatures[].label`, `signatures[].parameters[].label` (substring of the label),
+`activeSignature`, `activeParameter`. Ask again while the cursor is between the
+parentheses. Several signatures = several forms of call.
 
-## Autres requêtes
+## Other requests
 
-| Méthode | Réponse |
+| Method | Answer |
 |---|---|
-| `textDocument/hover` | `{contents: {kind, value}, range}` ou `null` |
-| `textDocument/definition` | emplacement ou `null` |
-| `textDocument/references` | liste d'emplacements (`context.includeDeclaration`) |
-| `textDocument/documentHighlight` | plages |
-| `textDocument/documentSymbol`, `workspace/symbol` | symboles |
-| `textDocument/prepareRename`, `rename` | plage, puis `{changes: {uri: [TextEdit]}}` ; pour une classe, `newName` est le nom complet |
-| `textDocument/formatting` | un TextEdit pour le document (`.pp` seulement) |
-| `textDocument/onTypeFormatting` (`>`) | alignement des `=>` |
+| `textDocument/hover` | `{contents: {kind, value}, range}` or `null` |
+| `textDocument/definition` | location or `null` |
+| `textDocument/references` | list of locations (`context.includeDeclaration`) |
+| `textDocument/documentHighlight` | ranges |
+| `textDocument/documentSymbol`, `workspace/symbol` | symbols |
+| `textDocument/prepareRename`, `rename` | range, then `{changes: {uri: [TextEdit]}}`; for a class, `newName` is the full name |
+| `textDocument/formatting` | one TextEdit for the document (`.pp` only) |
+| `textDocument/onTypeFormatting` (`>`) | alignment of the `=>` |
 | `textDocument/foldingRange` | `{startLine, endLine}` |
-| `textDocument/codeAction` | corrections rapides et `source.fixAll`, avec `edit` |
+| `textDocument/codeAction` | quick fixes and `source.fixAll`, with `edit` |
 | `puppet/getVersion` | `puppetVersion`, `languageServerVersion`, `*Loaded` |
-| `puppet/fixDiagnosticErrors` | `{documentUri, alwaysReturnContent}` → `{documentUri, fixesApplied, newContent}` |
+| `puppet/fixDiagnosticErrors` | `{documentUri, alwaysReturnContent}` -> `{documentUri, fixesApplied, newContent}` |
 
-Une méthode inconnue renvoie l'erreur -32601. Terminez par `shutdown` puis `exit`.
+An unknown method returns the error -32601. End with `shutdown`, then `exit`.
